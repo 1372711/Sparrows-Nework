@@ -12,7 +12,8 @@
   enable_node = yes
   node_name = Sparrows-Network (@NAME@)       # first boot puts the unit's name here
   announce_at_start = yes
-  announce_interval = 360         # minutes: every 6 hours
+  announce_interval = 30          # minutes. Reticulum replays no old announce to a newcomer: a phone
+                                  # that joins sees the page within 30 min (decided 2026-11-28, was 6 h)
   pages_path = /usr/share/sparrows/nomadnet/pages
   files_path = /usr/share/sparrows/nomadnet/files
   disable_propagation = yes       # message storage stays on the nests (lxmd)
