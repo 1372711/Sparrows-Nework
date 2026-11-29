@@ -687,3 +687,31 @@ logread -e rnsd | tail -n 50      # no serial error
 # Undo on the nest: enabled = no on that block (or delete it), then
 /etc/init.d/rnsd restart && /etc/init.d/lxmd restart
 # Undo on a phone: turn off "Connect via RNode" in Sideband
+### speed-check
+# Not yet tested. ---- From the laptop: the network alone, 100 MB through SSH, nothing written to a disk ----
+dd if=/dev/zero bs=1M count=100 | ssh root@<unit address> 'cat > /dev/null'   # dd prints the rate at the end
+# The same through the laptop's cable when it has one: root@fe80::...%eth0, not %wlan0
+
+# ---- On the unit: which radio it uses, how strong, at what rate ----
+iw dev wsta link | grep -e Connected -e signal -e bitrate   # a tree (a Wi-Fi client of the village)
+iw dev | grep -e Interface -e channel -e txpower            # a feeder or a nest: its access points
+iw dev <access point interface> station dump | grep -e Station -e signal -e 'tx bitrate'   # each device on it
+# Between two batman stations (perches, hedges): the flyway alone
+batctl tp <other MAC>
+
+# ---- On the unit while a copy runs: is the processor the limit? ----
+top        # dropbear (SSH) or kcryptd (the locked /home) near the top = yes
+### card-copy
+# Not yet tested. The unit off, its card in the laptop's reader. In sparrows-openwrt/:
+lsblk -po NAME,SIZE,FSTYPE                      # the card: its 3rd partition is crypto_LUKS (here /dev/sdX3)
+K=secrets/home/<unit name>.key
+tr -d '\n' < "$K" | sudo cryptsetup open /dev/sdX3 unithome --key-file=-
+sudo mkdir -p /mnt/unithome && sudo mount /dev/mapper/unithome /mnt/unithome
+ls /mnt/unithome                                # lxmd  nomadnetwork
+sudo mkdir -p /mnt/unithome/nomadnetwork/own/zim
+sudo cp <big file> /mnt/unithome/nomadnetwork/own/zim/
+sha256sum /mnt/unithome/nomadnetwork/own/zim/<big file>   # the same as the file's .sha256
+sudo umount /mnt/unithome && sudo cryptsetup close unithome
+
+# Card back in the unit, boot, open /home (an approver, or sparrows-unlock). Then on the unit:
+chown -R rns:rns /home/nomadnetwork/own
