@@ -614,6 +614,7 @@ D=/etc/nomadnetwork; mount | grep -q ' /home ' && D=/home/nomadnetwork
 # Your own pages, next to the Sparrows page (Micron, .mu). Same file name as a Sparrows page = yours wins
 mkdir -p $D/own/pages
 vi $D/own/pages/forum.mu                 # reached as /page/forum.mu; link it from your pages
+vi $D/own/pages/own.mu                   # your first page: the Sparrows page links to it at its foot
 chmod 755 $D/own/pages/forum.mu          # only for a page that is a program (like guestbook.mu)
 # A page that is a program keeps its data in $D/own too (not in pages/, which is rebuilt at each start)
 

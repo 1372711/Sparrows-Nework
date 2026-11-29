@@ -24,6 +24,13 @@ start_service() {
 	local OWN="$D/own" LIVE="$D/pages" NAME
 	rm -rf "$LIVE" && mkdir -p "$LIVE" && cp -a /usr/share/sparrows/nomadnet/pages/. "$LIVE/"
 	[ ! -d "$OWN/pages" ] || cp -a "$OWN/pages/." "$LIVE/"
+	# The owner's own pages start at own/pages/own.mu: the Sparrows page then links to it, in its three
+	# languages (decided 2026-11-29). Nothing else of the Sparrows page changes
+	if [ -f "$OWN/pages/own.mu" ]; then
+		for L in index:"This node's own pages" fr:"Les pages propres à ce nœud" es:"Las páginas propias de este nodo"; do
+			[ ! -f "$LIVE/${L%%:*}.mu" ] || printf '\n`c`[%s`:/page/own.mu]\n`a\n' "${L#*:}" >> "$LIVE/${L%%:*}.mu"
+		done
+	fi
 	# Its name in the announces: the owner's name (own/name, one line) or Sparrows-Network, then the
 	# unit's own name in brackets, so every node stays unique: "The garden relay (tree-7cd0)"
 	NAME=Sparrows-Network
