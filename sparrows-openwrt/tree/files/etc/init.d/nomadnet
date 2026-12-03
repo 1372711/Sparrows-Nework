@@ -46,4 +46,16 @@ start_service() {
 	procd_set_param user rns
 	procd_set_param respawn 3600 10 0
 	procd_close_instance
+	# On a nest: the page's address on the welcome page, written again at each start, so a new
+	# identity (own node) shows there too (decided 2026-12-03)
+	if [ -f /usr/lib/sparrows/village-card ] && [ -d /www/sparrows ]; then
+		mkdir -p /www/sparrows/village && chown rns:rns /www/sparrows/village
+		procd_open_instance card
+		procd_set_param env PYTHONPATH=/usr/lib/sparrows/python
+		procd_set_param command /usr/bin/python3 /usr/lib/sparrows/village-card page "$D"
+		procd_set_param stdout 1
+		procd_set_param stderr 1   # its line in logread
+		procd_set_param user rns
+		procd_close_instance
+	fi
 }

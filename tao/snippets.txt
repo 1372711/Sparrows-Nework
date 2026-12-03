@@ -603,6 +603,26 @@ sed -i '12d' "$F"                            # remove line 12 (the number grep p
 # Verify from a laptop: in Nomad Network or MeshChat, open "Sparrows-Network (tree-xxxx)", write in
 # "Leave a trace", press "Leave it here": the page says thank you and shows the trace on top.
 # Undo: nothing to undo; the page is in the image (pages/guestbook.mu), the book is plain text.
+### nest-card
+# Not yet tested. The nest's two addresses, for the paper notice. Read them over SSH: the SSH key
+# proves this is the nest; the welcome page comes over plain HTTP and anyone could change it
+/usr/lib/sparrows/village-card show
+#   unit         nest-feeder-9b58
+#   propagation  <32 hex>   message store, the app's propagation node
+#   page         <32 hex>   the Sparrows page of this nest
+logread -e village-card          # one line per start of lxmd and of nomadnet, no error
+# Nothing yet? While /home is locked, lxmd and nomadnet wait (sparrows-unlock), and the card with them
+
+# From a laptop on the village: the welcome page gets the same values
+curl -s http://sparrows.lan/village/village.json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["propagation"]["hash"], d["page"]["hash"])'
+# In a phone's app: paste the first as propagation node; the app should reach it within seconds
+
+# Written again at each start: after a new page identity (own node), restart, then look again
+/etc/init.d/nomadnet restart; sleep 30; /usr/lib/sparrows/village-card show
+
+# Undo: rm -r /www/sparrows/village   (the card says "shown when a nest serves this page" again;
+# the next start of lxmd or nomadnet writes it back. For good: an image without village-card)
+
 ### own-node
 # On a tree you look after. Not yet tested. Your folder is own/, next to the node's identity:
 #   /home/nomadnetwork/own   on a Pi whose locked /home is set up: encrypted, kept on update and when

@@ -1,0 +1,94 @@
+#!/usr/bin/python3
+# Sparrows-Network nest: this nest's two Reticulum addresses, for the welcome page (decided 2026-12-03).
+# Reticulum replays no old announce to a newcomer: a phone that joins sees the nest only at its next
+# announce (every 30 minutes). With the address from the welcome page, its app asks for a path and any
+# tree answers at once.
+#   village-card lxmd <dir>   lxmd's address (the message store, lxmf.propagation), from <dir>/identity
+#   village-card page <dir>   the Sparrows page's address (nomadnetwork.node), from <dir>/storage/identity
+#                             lxmd and nomadnet run it at each start, as user rns. It waits for the
+#                             identity (the service makes it at its first start), then writes
+#                             /www/sparrows/village/village.json: the address, a QR code of it, the unit
+#   village-card show         print what the page shows, for the paper notice. Read it over SSH: the
+#                             welcome page comes over plain HTTP, anyone could change it on the way
+# Only public values leave the unit: destination hashes, never a key.
+# Status: checked 2026-12-03 on a laptop with the pinned wheels; NOT YET TESTED on OpenWrt.
+import fcntl, json, os, re, socket, sys, time
+
+OUT = "/www/sparrows/village"
+FILE = OUT + "/village.json"
+KINDS = {
+    "lxmd": ("propagation", "identity", ("lxmf", "propagation")),
+    "page": ("page", "storage/identity", ("nomadnetwork", "node")),
+}
+WAIT = 300                       # seconds: a Pi 1 is slow to start Python and make a new identity
+
+
+def read():
+    try:
+        with open(FILE) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def show():
+    d = read()
+    if not d:
+        sys.exit("Nothing yet: %s is written when lxmd and nomadnet start." % FILE)
+    print("unit         %s" % d.get("unit", "?"))
+    for key, what in (("propagation", "message store, the app's propagation node"),
+                      ("page", "the Sparrows page of this nest")):
+        print("%-12s %s   %s" % (key, d.get(key, {}).get("hash", "not yet"), what))
+
+
+def write(kind, folder):
+    key, rel, (app, aspect) = KINDS[kind]
+    path = os.path.join(folder, rel)
+    for _ in range(WAIT // 2):
+        if os.path.isfile(path):
+            break
+        time.sleep(2)
+    else:
+        sys.exit("village-card: no identity at %s after %d s" % (path, WAIT))
+    time.sleep(1)                                    # a file just made may still be being written
+    import RNS, qrcode                               # here only: "show" needs neither
+    ident = RNS.Identity.from_file(path)
+    if ident is None:
+        sys.exit("village-card: %s is not a Reticulum identity" % path)
+    h = RNS.Destination.hash(ident, app, aspect).hex()
+    # The bare address in the code: every app and any QR reader takes it (an lxma:// code is for a
+    # person's address, not a message store or a page)
+    q = qrcode.QRCode(border=0, error_correction=qrcode.constants.ERROR_CORRECT_M)
+    q.add_data(h)
+    q.make(fit=True)
+    rows = ["".join("1" if c else "0" for c in r) for r in q.get_matrix()]
+    unit = socket.gethostname()
+    if not re.fullmatch(r"[a-z0-9-]{1,63}", unit):
+        unit = "?"
+    os.makedirs(OUT, exist_ok=True)
+    with open("/tmp/village-card.lock", "w") as lock:   # lxmd and nomadnet may start at once
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        d = read()
+        d["unit"] = unit
+        d[key] = {"hash": h, "qr": rows}
+        tmp = FILE + ".new"
+        with open(tmp, "w") as f:
+            json.dump(d, f, separators=(",", ":"))
+        os.chmod(tmp, 0o644)                         # uhttpd reads it
+        os.replace(tmp, FILE)
+    print("village-card: %s %s" % (key, h))
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["show"]:
+        show()
+    elif len(a) == 2 and a[0] in KINDS:
+        write(a[0], a[1])
+    else:
+        sys.exit("Usage: village-card show | lxmd <dir> | page <dir>")
+
+
+if __name__ == "__main__":
+    main()

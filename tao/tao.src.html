@@ -92,6 +92,12 @@ ol.way strong{font:600 1.12rem/1.3 var(--display);display:block}
 .card .k{font:600 .72rem/1 var(--body);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-right:.35rem}
 .tag{font:600 .7rem/1 var(--mono);color:var(--muted)}
 .pn{font:600 .85rem/1 var(--mono);color:var(--accent)}
+/* This village: the nest's addresses, filled in by the script from the nest's village.json */
+.addr p{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .5rem}
+.addr code{font:600 .88rem/1.3 var(--mono);overflow-wrap:anywhere;user-select:all}
+.addr button{font:600 .72rem/1 var(--body);padding:.35rem .6rem;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);cursor:pointer}
+.addr .unit{font-size:.8rem;color:var(--muted)}
+.addr .qr{display:block;width:8.5rem;height:8.5rem;margin:.2rem 0 .7rem;border-radius:4px}
 .order{font-family:var(--mono);font-size:.88rem;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:.7rem .9rem}
 
 .tw{overflow-x:auto;margin:1rem 0}
@@ -713,7 +719,7 @@ footer{margin-top:3.5rem;padding-top:1rem;border-top:1px solid var(--line);font-
       <li>Cable one <a href="#hedge-image">hedge</a> to that switch: phones can join.</li>
       <li>Add hedges by air for the village core, and <a href="#perch-image">perches</a> for far sites.</li>
       <li>The nest brings <a href="#reticulum">Reticulum</a>, the message store and this handbook as the welcome page: check them (<a href="#nest-image">nest image</a>).</li>
-      <li>Print the paper notice: app hash and village key hashes.</li>
+      <li>Print the paper notice: app hash, village key hashes, and each nest's two addresses, read over SSH with <code>/usr/lib/sparrows/village-card show</code> (<a href="#nest-image">nest image</a>).</li>
     </ol>
     <ol lang="fr">
       <li>Lire les <a href="#limits">règles dures</a> et <a href="#law">la loi</a>.</li>
@@ -722,7 +728,7 @@ footer{margin-top:3.5rem;padding-top:1rem;border-top:1px solid var(--line);font-
       <li>Câbler une <a href="#hedge-image">haie</a> à ce switch : les téléphones peuvent entrer.</li>
       <li>Ajouter des haies par les airs pour le cœur du village, et des <a href="#perch-image">perchoirs</a> pour les sites éloignés.</li>
       <li>Le nid apporte <a href="#reticulum">Reticulum</a>, la boîte aux lettres et ce manuel comme page d'accueil : les vérifier (<a href="#nest-image">image de nid</a>).</li>
-      <li>Imprimer l'affiche papier : hash de l'application et empreintes de clés du village.</li>
+      <li>Imprimer l'affiche papier : hash de l'application, empreintes de clés du village, et les deux adresses de chaque nid, lues par SSH avec <code>/usr/lib/sparrows/village-card show</code> (<a href="#nest-image">image de nid</a>).</li>
     </ol>
     <ol lang="es">
       <li>Leer las <a href="#limits">reglas firmes</a> y <a href="#law">la ley</a>.</li>
@@ -731,12 +737,12 @@ footer{margin-top:3.5rem;padding-top:1rem;border-top:1px solid var(--line);font-
       <li>Cablear un <a href="#hedge-image">seto</a> a ese switch: los teléfonos ya pueden entrar.</li>
       <li>Añadir setos por el aire para el centro del pueblo, y <a href="#perch-image">perchas</a> para los sitios lejanos.</li>
       <li>El nido trae <a href="#reticulum">Reticulum</a>, el buzón y este manual como página de bienvenida: comprobarlos (<a href="#nest-image">imagen de nido</a>).</li>
-      <li>Imprimir el cartel en papel: hash de la aplicación y huellas de claves del pueblo.</li></ol>
+      <li>Imprimir el cartel en papel: hash de la aplicación, huellas de claves del pueblo, y las dos direcciones de cada nido, leídas por SSH con <code>/usr/lib/sparrows/village-card show</code> (<a href="#nest-image">imagen de nido</a>).</li></ol>
     <p lang="en"><span class="k">You need</span>to be at ease in a Linux shell. Using the network needs none of that.</p>
     <p lang="fr"><span class="k">Il faut</span>être à l'aise dans un shell Linux. Utiliser le réseau ne demande rien de tout cela.</p>
     <p lang="es"><span class="k">Hace falta</span>manejarse en una terminal Linux. Usar la red no pide nada de eso.</p>
   </div>
-  <div class="card">
+  <div class="card" id="village">
     <h4><span lang="en">This village</span><span lang="fr">Ce village</span><span lang="es">Este pueblo</span> <span class="tag"><span lang="en">fill in before serving this page</span><span lang="fr">à remplir avant de servir cette page</span><span lang="es">rellenar antes de servir esta página</span></span></h4>
     <p lang="en"><span class="k">Village</span>1, <code>fd7e:4c1a:9b20:1::/64</code></p>
     <p lang="fr"><span class="k">Village</span>1, <code>fd7e:4c1a:9b20:1::/64</code></p>
@@ -744,18 +750,21 @@ footer{margin-top:3.5rem;padding-top:1rem;border-top:1px solid var(--line);font-
     <p lang="en"><span class="k">App file and SHA-256</span>not filled in yet</p>
     <p lang="fr"><span class="k">Fichier de l'application et SHA-256</span>pas encore rempli</p>
     <p lang="es"><span class="k">Archivo de la aplicación y SHA-256</span>aún sin rellenar</p>
-    <p lang="en"><span class="k">Propagation node</span>not filled in yet</p>
-    <p lang="fr"><span class="k">Nœud de propagation</span>pas encore rempli</p>
-    <p lang="es"><span class="k">Nodo de propagación</span>aún sin rellenar</p>
-    <p lang="en"><span class="k">Village pages</span>not filled in yet</p>
+    <div class="addr" data-addr="propagation">
+      <p><span class="k"><span lang="en">Message store</span><span lang="fr">Boîte aux lettres</span><span lang="es">Buzón</span></span><span class="av"><span lang="en">shown when a nest serves this page</span><span lang="fr">affichée quand un nid sert cette page</span><span lang="es">se muestra cuando un nido sirve esta página</span></span></p>
+    </div>
+    <div class="addr" data-addr="page">
+      <p><span class="k"><span lang="en">Village page</span><span lang="fr">Page du village</span><span lang="es">Página del pueblo</span></span><span class="av"><span lang="en">shown when a nest serves this page</span><span lang="fr">affichée quand un nid sert cette page</span><span lang="es">se muestra cuando un nido sirve esta página</span></span></p>
+    </div>
+    <p lang="en">Not yet tested. These two addresses are this nest's, written by the nest itself. Copy one into your app: the first as its propagation node, the second as a node to open (MeshChat, Nomad Network). The app finds it at once, without waiting for the next announce. On another screen, scan the code with a camera and copy the text it reads.</p>
+    <p lang="fr">Pas encore testé. Ces deux adresses sont celles de ce nid, écrites par le nid lui-même. En copier une dans l'appli : la première comme nœud de propagation, la seconde comme nœud à ouvrir (MeshChat, Nomad Network). L'appli la trouve tout de suite, sans attendre la prochaine annonce. Sur un autre écran, scanner le code avec un appareil photo et copier le texte lu.</p>
+    <p lang="es">Aún sin probar. Estas dos direcciones son las de este nido, escritas por el propio nido. Copiar una en la app: la primera como nodo de propagación, la segunda como nodo que abrir (MeshChat, Nomad Network). La app la encuentra enseguida, sin esperar al próximo anuncio. En otra pantalla, escanear el código con una cámara y copiar el texto que lee.</p>
     <p lang="en"><span class="k">Files and scripts</span><a href="kit/sparrows-kit.tar.gz">the kit</a> on a nest, or <code>git clone https://github.com/1372711/Sparrows-Nework.git</code>, or a USB copy checked against <code>SHA256SUMS</code> (<a href="#kit">how</a>)</p>
-    <p lang="fr"><span class="k">Pages du village</span>pas encore rempli</p>
     <p lang="fr"><span class="k">Fichiers et scripts</span><a href="kit/sparrows-kit.tar.gz">le kit</a> sur un nid, ou <code>git clone https://github.com/1372711/Sparrows-Nework.git</code>, ou une copie USB vérifiée avec <code>SHA256SUMS</code> (<a href="#kit">comment</a>)</p>
-    <p lang="es"><span class="k">Páginas del pueblo</span>aún sin rellenar</p>
     <p lang="es"><span class="k">Archivos y scripts</span><a href="kit/sparrows-kit.tar.gz">el kit</a> en un nido, o <code>git clone https://github.com/1372711/Sparrows-Nework.git</code>, o una copia USB comprobada con <code>SHA256SUMS</code> (<a href="#kit">cómo</a>)</p>
-    <p lang="en">This page arrives over plain HTTP on an open Wi-Fi, so anyone could alter it on the way. Trust these values only if they match the paper notice.</p>
-    <p lang="fr">Cette page arrive en HTTP en clair sur un Wi-Fi ouvert : n'importe qui pourrait la modifier en chemin. Ne se fier à ces valeurs que si elles correspondent à l'affiche papier.</p>
-    <p lang="es">Esta página llega por HTTP sin cifrar en un Wi-Fi abierto: cualquiera podría alterarla por el camino. Fiarse de estos valores solo si coinciden con el cartel en papel.</p>
+    <p lang="en">This page arrives over plain HTTP on an open Wi-Fi, so anyone could alter it on the way. Trust these values only if they match the paper notice. A false message-store address can't read your messages (they are encrypted for the person they go to), but it can lose them and see who writes to whom.</p>
+    <p lang="fr">Cette page arrive en HTTP en clair sur un Wi-Fi ouvert : n'importe qui pourrait la modifier en chemin. Ne se fier à ces valeurs que si elles correspondent à l'affiche papier. Une fausse adresse de boîte aux lettres ne peut pas lire vos messages (ils sont chiffrés pour leur destinataire), mais elle peut les perdre et voir qui écrit à qui.</p>
+    <p lang="es">Esta página llega por HTTP sin cifrar en un Wi-Fi abierto: cualquiera podría alterarla por el camino. Fiarse de estos valores solo si coinciden con el cartel en papel. Una dirección de buzón falsa no puede leer sus mensajes (van cifrados para su destinatario), pero puede perderlos y ver quién escribe a quién.</p>
   </div>
 </div>
 
@@ -768,24 +777,24 @@ footer{margin-top:3.5rem;padding-top:1rem;border-top:1px solid var(--line);font-
   <li><strong>An app.</strong> Android: Sideband or Columba. Linux, Windows, macOS: MeshChat (or MeshChatX) or Sideband; in a terminal, Nomad Network. iPhone: none we can recommend yet. Take the install file from a neighbour, from the kit, or from the Sparrows page, and check its SHA-256 against the paper notice.</li>
   <li><strong>Your key.</strong> At its first start, the app makes your key. Your key is your address: nobody gave it to you, nobody can take it away. To keep your address on a new phone, back the key up from inside the app, and keep that backup to yourself: it is your <em>private</em> key, never paste it anywhere.</li>
   <li><strong>The village.</strong> Turn on the local network in the app: in Sideband, Connectivity, then the local Wi-Fi/Ethernet interface; in other apps, the AutoInterface; an app that asks for a config file: <a href="#app-config">this one</a>. Restart the app.</li>
-  <li><strong>Look around.</strong> The village's trees and nest appear in the app's network or announces list when they next announce: within 30 minutes at most (they announce every 30 minutes, and Reticulum doesn't repeat an old announce to a newcomer). Open an entry that ends in <code>(tree-xxxx)</code>, usually <code>Sparrows-Network (tree-xxxx)</code>: the village page. Leave a trace there: it is anonymous.</li>
-  <li><strong>Write.</strong> Swap addresses with someone by QR code and send a message. Choose the village nest as propagation node: your messages then wait for you while you are away.</li>
+  <li><strong>Look around.</strong> The village's trees and nest appear in the app's network or announces list when they next announce: within 30 minutes at most (they announce every 30 minutes, and Reticulum doesn't repeat an old announce to a newcomer). Open an entry that ends in <code>(tree-xxxx)</code>, usually <code>Sparrows-Network (tree-xxxx)</code>: the village page. Leave a trace there: it is anonymous. No need to wait (added 2026-12-03, not yet tested): the welcome page's <a href="#village">This village</a> card gives the nest's page address; paste it in an app that opens pages (MeshChat, Nomad Network) and it opens at once.</li>
+  <li><strong>Write.</strong> Swap addresses with someone by QR code and send a message. Choose the village nest as propagation node: copy its message-store address from the <a href="#village">This village</a> card into the app's propagation node setting. Your messages then wait for you while you are away.</li>
 </ol>
 <ol lang="fr">
   <li><strong>Le Wi-Fi.</strong> Rejoindre <code>Sparrows</code>. Pas de mot de passe. Le téléphone peut dire « pas d'Internet », ou ouvrir une page de connexion : cette page, c'est ce manuel. Lui dire de rester connecté quand même (« Utiliser ce réseau tel quel », « Garder le Wi-Fi »), sinon il s'en va au bout d'une minute.</li>
   <li><strong>Une appli.</strong> Android : Sideband ou Columba. Linux, Windows, macOS : MeshChat (ou MeshChatX) ou Sideband ; dans un terminal, Nomad Network. iPhone : aucune à recommander pour l'instant. Prendre le fichier d'installation chez un voisin, dans le kit ou sur la page Sparrows, et vérifier son SHA-256 sur l'affiche papier.</li>
   <li><strong>Votre clé.</strong> À son premier lancement, l'appli crée votre clé. Votre clé est votre adresse : personne ne vous l'a donnée, personne ne peut la reprendre. Pour garder votre adresse sur un nouveau téléphone, sauvegarder la clé depuis l'appli, et garder cette sauvegarde pour soi : c'est votre clé <em>privée</em>, ne la collez jamais nulle part.</li>
   <li><strong>Le village.</strong> Activer le réseau local dans l'appli : dans Sideband, Connectivité, puis l'interface Wi-Fi/Ethernet locale ; dans les autres applis, l'AutoInterface ; une appli qui demande un fichier de config : <a href="#app-config">celui-ci</a>. Relancer l'appli.</li>
-  <li><strong>Regarder autour.</strong> Les arbres et le nid du village apparaissent dans la liste du réseau ou des annonces à leur prochaine annonce : en 30 minutes au plus (ils s'annoncent toutes les 30 minutes, et Reticulum ne répète pas une vieille annonce à un nouveau venu). Ouvrir une entrée qui finit par <code>(tree-xxxx)</code>, le plus souvent <code>Sparrows-Network (tree-xxxx)</code> : la page du village. Y laisser une trace : c'est anonyme.</li>
-  <li><strong>Écrire.</strong> Échanger ses adresses avec quelqu'un par QR code et envoyer un message. Choisir le nid du village comme nœud de propagation : vos messages vous attendent pendant vos absences.</li>
+  <li><strong>Regarder autour.</strong> Les arbres et le nid du village apparaissent dans la liste du réseau ou des annonces à leur prochaine annonce : en 30 minutes au plus (ils s'annoncent toutes les 30 minutes, et Reticulum ne répète pas une vieille annonce à un nouveau venu). Ouvrir une entrée qui finit par <code>(tree-xxxx)</code>, le plus souvent <code>Sparrows-Network (tree-xxxx)</code> : la page du village. Y laisser une trace : c'est anonyme. Pas besoin d'attendre (ajouté le 2026-12-03, pas encore testé) : la carte <a href="#village">Ce village</a> de la page d'accueil donne l'adresse de la page du nid ; la coller dans une appli qui ouvre les pages (MeshChat, Nomad Network) et elle s'ouvre tout de suite.</li>
+  <li><strong>Écrire.</strong> Échanger ses adresses avec quelqu'un par QR code et envoyer un message. Choisir le nid du village comme nœud de propagation : copier l'adresse de sa boîte aux lettres depuis la carte <a href="#village">Ce village</a> dans le réglage « nœud de propagation » de l'appli. Vos messages vous attendent alors pendant vos absences.</li>
 </ol>
 <ol lang="es">
   <li><strong>El Wi-Fi.</strong> Unirse a <code>Sparrows</code>. Sin contraseña. El teléfono puede decir «sin Internet», o abrir una página de acceso: esa página es este manual. Pedirle que siga conectado de todos modos («Usar esta red tal cual», «Mantener el Wi-Fi»), si no se va al cabo de un minuto.</li>
   <li><strong>Una app.</strong> Android: Sideband o Columba. Linux, Windows, macOS: MeshChat (o MeshChatX) o Sideband; en un terminal, Nomad Network. iPhone: ninguna que podamos recomendar todavía. Tomar el archivo de instalación de un vecino, del kit o de la página Sparrows, y comprobar su SHA-256 con el cartel en papel.</li>
   <li><strong>Su clave.</strong> Al primer arranque, la app crea su clave. Su clave es su dirección: nadie se la dio, nadie se la puede quitar. Para conservar su dirección en un teléfono nuevo, hacer una copia de la clave desde la app, y guardar esa copia para usted: es su clave <em>privada</em>, nunca la pegue en ningún sitio.</li>
   <li><strong>El pueblo.</strong> Activar la red local en la app: en Sideband, Conectividad y luego la interfaz Wi-Fi/Ethernet local; en otras apps, la AutoInterface; una app que pide un archivo de configuración: <a href="#app-config">este</a>. Reiniciar la app.</li>
-  <li><strong>Mirar alrededor.</strong> Los árboles y el nido del pueblo aparecen en la lista de red o de anuncios en su próximo anuncio: en 30 minutos como mucho (se anuncian cada 30 minutos, y Reticulum no repite un anuncio viejo a quien llega). Abrir una entrada que termine en <code>(tree-xxxx)</code>, casi siempre <code>Sparrows-Network (tree-xxxx)</code>: la página del pueblo. Dejar allí una huella: es anónimo.</li>
-  <li><strong>Escribir.</strong> Intercambiar direcciones con alguien por código QR y enviar un mensaje. Elegir el nido del pueblo como nodo de propagación: sus mensajes le esperan mientras está fuera.</li>
+  <li><strong>Mirar alrededor.</strong> Los árboles y el nido del pueblo aparecen en la lista de red o de anuncios en su próximo anuncio: en 30 minutos como mucho (se anuncian cada 30 minutos, y Reticulum no repite un anuncio viejo a quien llega). Abrir una entrada que termine en <code>(tree-xxxx)</code>, casi siempre <code>Sparrows-Network (tree-xxxx)</code>: la página del pueblo. Dejar allí una huella: es anónimo. No hace falta esperar (añadido el 2026-12-03, aún sin probar): la tarjeta <a href="#village">Este pueblo</a> de la página de bienvenida da la dirección de la página del nido; pegarla en una app que abre páginas (MeshChat, Nomad Network) y se abre enseguida.</li>
+  <li><strong>Escribir.</strong> Intercambiar direcciones con alguien por código QR y enviar un mensaje. Elegir el nido del pueblo como nodo de propagación: copiar la dirección de su buzón desde la tarjeta <a href="#village">Este pueblo</a> en el ajuste «nodo de propagación» de la app. Sus mensajes le esperan entonces mientras está fuera.</li>
 </ol>
 <p class="note" lang="en">Nothing shows up? Check that the phone is still on <code>Sparrows</code> (phones drop a Wi-Fi without Internet), that the app was restarted after turning the interface on, and that no VPN is on: some VPNs hide the local network. A config file: no <code>group_id</code>, or <code>group_id = reticulum</code>.</p>
 <p class="note" lang="fr">Rien n'apparaît ? Vérifier que le téléphone est toujours sur <code>Sparrows</code> (les téléphones lâchent un Wi-Fi sans Internet), que l'appli a été relancée après avoir activé l'interface, et qu'aucun VPN n'est allumé : certains VPN cachent le réseau local. Un fichier de config : pas de <code>group_id</code>, ou <code>group_id = reticulum</code>.</p>
@@ -1710,6 +1719,7 @@ footer{margin-top:3.5rem;padding-top:1rem;border-top:1px solid var(--line);font-
   <li><strong>RAs:</strong> <code>odhcpd</code>, SLAAC only, router lifetime 1800 s, the router flag, its own address as DNS server and <code>sparrows.lan</code> as domain inside. The same values as the first nest tested on 2026-11-14.</li>
   <li><strong>DNS:</strong> <code>dnsmasq</code> with DHCP off and no upstream: every name, <code>sparrows.lan</code> included, points to this nest. No query log.</li>
   <li><strong>Welcome page:</strong> <code>uhttpd</code> on the nest's village addresses, serving this handbook; any unknown path gives the page, so a phone's connection check lands on it.</li>
+  <li><strong>Its addresses on the welcome page:</strong> decided on 2026-12-03, not yet tested. At each start, <code>lxmd</code> and the page node run <code>village-card</code>: it writes the nest's two Reticulum addresses, the message store and the page, with a QR code of each, to <code>/www/sparrows/village/village.json</code>. The <a href="#village">This village</a> card shows them, so a newcomer doesn't wait up to 30 minutes for an announce: their app asks for the path and a tree answers at once. Only addresses leave the nest, never a key. The page shows none when opened as a file, or from anywhere but a nest.</li>
   <li><strong>Reticulum:</strong> <code>rnsd</code> with transport, <code>lxmd</code> as message store, and the Sparrows page, all from the pinned wheels.</li>
   <li><strong>Still never:</strong> IPv4, DHCP, a firewall. The build's rule check lets <code>odhcpd</code>, <code>dnsmasq</code> and <code>uhttpd</code> into a nest image only.</li>
   <li><strong>The Pi 4's Wi-Fi:</strong> access point and client only (no mesh, so no flyway), 2.4 GHz on channel 6 (no automatic channel in its driver). No 5 GHz feeder: its chip can't do the radar check the outdoor channels need. A small access point: fine for a house or a garden.</li>
@@ -1721,6 +1731,7 @@ footer{margin-top:3.5rem;padding-top:1rem;border-top:1px solid var(--line);font-
   <li><strong>RA :</strong> <code>odhcpd</code>, SLAAC seulement, durée de routeur 1800 s, le drapeau routeur, sa propre adresse comme serveur DNS et <code>sparrows.lan</code> comme domaine à l'intérieur. Les mêmes valeurs que le premier nid testé le 2026-11-14.</li>
   <li><strong>DNS :</strong> <code>dnsmasq</code> sans DHCP et sans serveur amont : tout nom, <code>sparrows.lan</code> compris, pointe vers ce nid. Pas de journal des requêtes.</li>
   <li><strong>Page d'accueil :</strong> <code>uhttpd</code> sur les adresses du nid dans le village, qui sert ce manuel ; tout chemin inconnu donne la page, donc le test de connexion d'un téléphone tombe dessus.</li>
+  <li><strong>Ses adresses sur la page d'accueil :</strong> décidé le 2026-12-03, pas encore testé. À chaque démarrage, <code>lxmd</code> et le nœud de pages lancent <code>village-card</code> : il écrit les deux adresses Reticulum du nid, la boîte aux lettres et la page, avec un QR code de chacune, dans <code>/www/sparrows/village/village.json</code>. La carte <a href="#village">Ce village</a> les montre, donc un nouveau venu n'attend pas jusqu'à 30 minutes une annonce : son appli demande le chemin et un arbre répond tout de suite. Seules des adresses sortent du nid, jamais une clé. La page n'en montre aucune ouverte comme fichier, ou ailleurs que sur un nid.</li>
   <li><strong>Reticulum :</strong> <code>rnsd</code> avec le transport, <code>lxmd</code> comme boîte aux lettres, et la page Sparrows, le tout à partir des wheels figés.</li>
   <li><strong>Toujours jamais :</strong> IPv4, DHCP, pare-feu. Le contrôle des règles du build laisse entrer <code>odhcpd</code>, <code>dnsmasq</code> et <code>uhttpd</code> dans une image de nid seulement.</li>
   <li><strong>Le Wi-Fi du Pi 4 :</strong> point d'accès et client seulement (pas de mesh, donc pas de voie), 2,4 GHz sur le canal 6 (pas de canal automatique dans son pilote). Pas de mangeoire 5 GHz : sa puce ne sait pas faire le contrôle radar que demandent les canaux extérieurs. Un petit point d'accès : bien pour une maison ou un jardin.</li>
@@ -1732,6 +1743,7 @@ footer{margin-top:3.5rem;padding-top:1rem;border-top:1px solid var(--line);font-
   <li><strong>RA:</strong> <code>odhcpd</code>, solo SLAAC, vida de router 1800 s, la marca de router, su propia dirección como servidor DNS y <code>sparrows.lan</code> como dominio dentro. Los mismos valores que el primer nido probado el 2026-11-14.</li>
   <li><strong>DNS:</strong> <code>dnsmasq</code> sin DHCP y sin servidor superior: todo nombre, <code>sparrows.lan</code> incluido, apunta a este nido. Sin registro de consultas.</li>
   <li><strong>Página de bienvenida:</strong> <code>uhttpd</code> en las direcciones del nido en el pueblo, que sirve este manual; toda ruta desconocida da la página, así que la comprobación de conexión de un teléfono cae en ella.</li>
+  <li><strong>Sus direcciones en la página de bienvenida:</strong> decidido el 2026-12-03, aún sin probar. En cada arranque, <code>lxmd</code> y el nodo de páginas ejecutan <code>village-card</code>: escribe las dos direcciones Reticulum del nido, el buzón y la página, con un código QR de cada una, en <code>/www/sparrows/village/village.json</code>. La tarjeta <a href="#village">Este pueblo</a> las muestra, así que quien llega no espera hasta 30 minutos un anuncio: su app pide la ruta y un árbol responde enseguida. Solo salen direcciones del nido, nunca una clave. La página no muestra ninguna abierta como archivo, o fuera de un nido.</li>
   <li><strong>Reticulum:</strong> <code>rnsd</code> con transporte, <code>lxmd</code> como buzón, y la página Sparrows, todo a partir de los wheels fijados.</li>
   <li><strong>Sigue sin haber:</strong> IPv4, DHCP, cortafuegos. La comprobación de reglas de la construcción deja entrar <code>odhcpd</code>, <code>dnsmasq</code> y <code>uhttpd</code> solo en una imagen de nido.</li>
   <li><strong>El Wi-Fi de la Pi 4:</strong> punto de acceso y cliente solamente (sin malla, así que sin ruta), 2,4 GHz en el canal 6 (sin canal automático en su controlador). Sin comedero de 5 GHz: su chip no sabe hacer la comprobación de radar que piden los canales de exterior. Un punto de acceso pequeño: vale para una casa o un jardín.</li>
@@ -1745,6 +1757,7 @@ footer{margin-top:3.5rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <p class="note" lang="fr">Risque de blocage : le nid n'accepte que les clés SSH, et n'a pas de côté maison. Vérifier que la clé est dans <code>keys/</code> avant de construire, et garder de côté la carte précédente : la remettre, c'est annuler.</p>
 <p class="note" lang="es">Riesgo de quedarse fuera: el nido solo acepta claves SSH, y no tiene lado de casa. Comprobar que la clave está en <code>keys/</code> antes de construir, y guardar aparte la tarjeta anterior: volver a ponerla es deshacer.</p>
 <!--code:nest-build|admin laptop, then a laptop on the village-->
+<!--code:nest-card|the nest over SSH, then a laptop on the village-->
 
 <h4 id="home-setup"><span lang="en">Locked /home on a Pi (nest, tree)</span><span lang="fr">/home verrouillé sur un Pi (nid, arbre)</span><span lang="es">/home cerrado en una Pi (nido, árbol)</span> <span class="st ok" data-ui="ok">tested</span></h4>
 <p lang="en">Tested on 2026-11-22 on the Pi 4 nest (Sparrows 6522380): after a boot <code>/home</code> was locked; <code>sparrows-unlock</code> opened it; the message store and the page node live on it (<code>sparrows-home status</code>). Again on 2026-11-28 on <code>nest-feeder-9b58</code>: locked after a boot, opened by <code>sparrows-unlock</code>. Then an update: <code>sparrows-home check-image</code> said OK, <code>sysupgrade -v</code> kept the door's identity and its sealed key, and <code>/home</code> came back locked, its door asking. On 2026-11-28 also on a Pi Zero 2 W tree (<code>tree-7cd0</code>): locked after a boot, its door asking.</p>
@@ -3262,19 +3275,75 @@ footer{margin-top:3.5rem;padding-top:1rem;border-top:1px solid var(--line);font-
     box.appendChild(b);
   });
 
-  document.querySelectorAll(".code").forEach(function(c){
+  // Copy: the clipboard API works only over HTTPS, and a nest serves this page over plain HTTP. There,
+  // select the text and ask the browser to copy it; if it can't, the text stays selected for the user
+  function copyButton(node){
     var b = document.createElement("button");
     b.type = "button";
     b.dataset.ui = "copy";
     b.textContent = "Copy";
+    label(b);
     b.addEventListener("click", function(){
-      var text = c.querySelector("pre").textContent;
       var done = function(){ b.dataset.ui = "copied"; label(b); setTimeout(function(){ b.dataset.ui = "copy"; label(b); }, 1500); };
-      var select = function(){ var r = document.createRange(); r.selectNodeContents(c.querySelector("pre")); var s = getSelection(); s.removeAllRanges(); s.addRange(r); };
-      try { navigator.clipboard.writeText(text).then(done, select); } catch (e) { select(); }
+      var select = function(){
+        var r = document.createRange(); r.selectNodeContents(node);
+        var s = getSelection(); s.removeAllRanges(); s.addRange(r);
+        try { if (document.execCommand("copy")) done(); } catch (e) {}
+      };
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(node.textContent).then(done, select);
+      else select();
     });
-    c.querySelector(".hd").appendChild(b);
+    return b;
+  }
+  document.querySelectorAll(".code").forEach(function(c){
+    c.querySelector(".hd").appendChild(copyButton(c.querySelector("pre")));
   });
+
+  // This village: a nest writes its two Reticulum addresses next to this page (/village/village.json,
+  // made by village-card). Opened as a file, or from anywhere but a nest, there is none and the card
+  // says so. Only what fits is shown: 32 hex characters, a QR code of 0s and 1s, a unit name
+  function qrCode(rows){
+    if (!Array.isArray(rows) || rows.length < 21 || rows.length > 57) return null;
+    var n = rows.length, ok = new RegExp("^[01]{" + n + "}$"), d = "";
+    for (var y = 0; y < n; y++) {
+      if (typeof rows[y] !== "string" || !ok.test(rows[y])) return null;
+      for (var x = 0; x < n; x++) if (rows[y].charAt(x) === "1") d += "M" + (x + 4) + " " + (y + 4) + "h1v1h-1z";
+    }
+    var ns = "http://www.w3.org/2000/svg", w = String(n + 8);
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 " + w + " " + w);
+    svg.setAttribute("class", "qr");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "QR");
+    var bg = document.createElementNS(ns, "rect");      // black on white in both themes: cameras need it
+    bg.setAttribute("width", w); bg.setAttribute("height", w); bg.setAttribute("fill", "#fff");
+    var dots = document.createElementNS(ns, "path");
+    dots.setAttribute("d", d); dots.setAttribute("fill", "#000"); dots.setAttribute("shape-rendering", "crispEdges");
+    svg.appendChild(bg); svg.appendChild(dots);
+    return svg;
+  }
+  var addrs = document.querySelectorAll("[data-addr]");
+  if (addrs.length && /^https?:$/.test(location.protocol) && window.fetch) {
+    fetch("/village/village.json", { cache: "no-store" })
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(d){
+        if (!d || typeof d !== "object") return;
+        var unit = typeof d.unit === "string" && /^[a-z0-9-]{1,63}$/.test(d.unit) ? d.unit : "";
+        addrs.forEach(function(box){
+          var a = d[box.dataset.addr];
+          if (!a || typeof a.hash !== "string" || !/^[0-9a-f]{32}$/.test(a.hash)) return;
+          var v = box.querySelector(".av"), code = document.createElement("code");
+          code.textContent = a.hash;
+          v.textContent = "";
+          v.appendChild(code);
+          v.appendChild(copyButton(code));
+          if (unit) { var u = document.createElement("span"); u.className = "unit"; u.textContent = unit; v.appendChild(u); }
+          var q = qrCode(a.qr);
+          if (q) box.appendChild(q);
+        });
+      })
+      .catch(function(){});
+  }
 
   var toc = document.getElementById("toc");
   if (window.matchMedia && matchMedia("(min-width: 60rem)").matches) toc.open = true;

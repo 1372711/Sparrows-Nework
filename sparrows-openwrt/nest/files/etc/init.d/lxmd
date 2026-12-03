@@ -24,4 +24,14 @@ start_service() {
 	procd_set_param user rns
 	procd_set_param respawn 3600 10 0
 	procd_close_instance
+	# Its address on the welcome page, so a newcomer needn't wait for the next announce (decided
+	# 2026-12-03). Runs once, waits for the identity lxmd makes at its first start
+	mkdir -p /www/sparrows/village && chown rns:rns /www/sparrows/village
+	procd_open_instance card
+	procd_set_param env PYTHONPATH=/usr/lib/sparrows/python
+	procd_set_param command /usr/bin/python3 /usr/lib/sparrows/village-card lxmd "$D"
+	procd_set_param stdout 1
+	procd_set_param stderr 1   # its line in logread
+	procd_set_param user rns
+	procd_close_instance
 }
