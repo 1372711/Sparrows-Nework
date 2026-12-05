@@ -4,12 +4,22 @@
 # What each port and radio does comes from the role (uses.txt), or from a manual line (profiles.txt).
 # Runs on an x86_64 Debian or Ubuntu laptop (other distributions: not supported for now). Needs: wget, zstd, make, gcc, python3, perl, rsync (see OpenWrt IB docs), gpgv.
 #
-# Usage: ./build.sh              -> in a terminal: a menu to pick the devices (Enter = all of them)
+# Usage: ./build.sh              -> on a desktop: the builder page, in the browser (English, French, Spanish)
+#                                   in a terminal without a desktop (SSH, a console): the menu
 #                                   without a terminal (a script, cron): every line of profiles.txt
+#        ./build.sh page         -> the builder page (builder/): a server on this laptop only (127.0.0.1)
+#                                   that runs this script for you. Without a desktop, open its address
+#        ./build.sh menu         -> the menu, in the terminal: pick the devices (Enter = all of them)
 #        ./build.sh all          -> every line of profiles.txt, no menu
 #        ./build.sh perch        -> every line with that role, alone or combined (or: feeder, hedge,
 #                                   tree, or a manual line's name), no menu
+#        ./build.sh 1 3 hedge    -> lines 1 and 3 (numbered as the menu and  ./build.sh uses  number them)
+#                                   and every hedge line, no menu
 #        ./build.sh uses         -> what each port and radio of every line will do, nothing built
+#        ./build.sh find <words> -> search OpenWrt's list of every device for a model (needs Internet)
+#        ./build.sh add <role> <target> <profile> <tx2> <tx5> <ui|-> [uses=...]
+#                                -> check a device line and add it to profiles.txt, "not yet tested"
+#        ./build.sh api <...>    -> for the builder page only: answers made for a program, not a person
 #        VER=25.12.x ./build.sh  -> another 25.12 release
 #        UI=1 ./build.sh all     -> with the web interface (LuCI), only where profiles.txt says "ui"
 #        COUNTRY=DE ./build.sh   -> the country the units stand in (two letters, ISO 3166). Asked once
@@ -101,6 +111,15 @@ nftables-json nftables-nojson iptables iptables-nft ppp ppp-mod-pppoe luci-app-f
 FORBIDDEN_NO_UI="luci-base uhttpd"     # ...and no web interface unless it was asked for
 
 die() { echo "$*" >&2; exit 1; }
+
+# sudo, for the SD card. The builder page gives sudo a helper (SUDO_ASKPASS) that asks for the password
+# in the page; in a terminal, sudo asks there as usual
+SUDO=(sudo)
+[ -z "${SUDO_ASKPASS:-}" ] || SUDO=(sudo -A)
+
+# A flyway's SAE passphrase file, checked as the unit reads it: one line of 8 to 63 printable ASCII
+# characters (a final newline is fine). Seen 2026-11-14: a key outside that never links (Sparrows Tao, Pitfalls)
+radio_key_ok() ( LC_ALL=C; K=$(<"$1"); RE='^[ -~]{8,63}$'; [[ $K =~ $RE ]] )
 
 # Identity (hard rule: nobody is named). What a machine can catch before anything is built; the rest
 # is in the Sparrows Tao, "Staying unnamed". Warnings only, except the rights on secrets/.
@@ -299,6 +318,8 @@ bad_line() {
 	fi
 	[[ "$T" =~ ^[a-z0-9_-]+/[a-z0-9_-]+$ ]] || { echo "target '$T' is not name/subtarget"; return; }
 	[ -n "$P" ] || { echo "no profile"; return; }
+	# A profile is also a folder name in devices/: letters, digits and _ . , - only, never ..
+	[[ "$P" =~ ^[A-Za-z0-9_][A-Za-z0-9_.,-]*$ ]] || { echo "profile '$P' is not an OpenWrt profile name"; return; }
 	for X in "$X2" "$X5"; do
 		[[ "$X" =~ ^(-|[0-9]|[12][0-9]|30)$ ]] || { echo "radio power '$X' is not - or 0 to 30 dBm"; return; }
 	done
@@ -389,12 +410,14 @@ for name in sys.argv[2:]:
 # A file checked by its sha256 and kept: fetched only when it is missing or doesn't match. A download
 # goes to .part first, so a cut-off one never passes for the real file. A progress bar in a terminal
 fetch() {
-	local URL=$1 FILE=$2 SUM=$3 PROGRESS=''
+	local URL=$1 FILE=$2 SUM=$3 PROGRESS=()
 	if echo "$SUM  $FILE" | sha256sum -c --status - 2>/dev/null; then return 0; fi
 	mkdir -p "$(dirname "$FILE")"
 	echo "Fetching ${FILE##*/}..." >&2
-	[ ! -t 2 ] || PROGRESS='--show-progress'
-	wget -q $PROGRESS -O "$FILE.part" "$URL" || { rm -f "$FILE.part"; echo "Download failed: $URL" >&2; return 1; }
+	[ ! -t 2 ] || PROGRESS=(--show-progress)
+	# The builder page reads the progress bar too (SPARROWS_PROGRESS=1): it has no terminal
+	[ "${SPARROWS_PROGRESS:-0}" != 1 ] || PROGRESS=(--show-progress --progress=bar:force:noscroll)
+	wget -q "${PROGRESS[@]}" -O "$FILE.part" "$URL" || { rm -f "$FILE.part"; echo "Download failed: $URL" >&2; return 1; }
 	echo "$SUM  $FILE.part" | sha256sum -c --status - || { rm -f "$FILE.part"; echo "${FILE##*/}: checksum FAILED" >&2; return 1; }
 	mv "$FILE.part" "$FILE"
 }
@@ -470,9 +493,7 @@ build_one() (
 	if has "$USE2" flyway; then KEYS="$KEYS hedge.key"; fi
 	for KEYF in $KEYS; do
 		[ -s "$HERE/secrets/$KEYF" ] || die "$ROLE $PROFILE: put the SAE passphrase in secrets/$KEYF first"
-		# Seen 2026-11-14: a key outside 8-63 printable ASCII never links (see Sparrows Tao, Pitfalls).
-		# The whole file is checked, as the unit reads it: one line (a final newline is fine)
-		( LC_ALL=C; K=$(<"$HERE/secrets/$KEYF"); RE='^[ -~]{8,63}$'; [[ $K =~ $RE ]] ) || \
+		radio_key_ok "$HERE/secrets/$KEYF" || \
 			die "secrets/$KEYF must be one line of 8 to 63 printable ASCII characters (no accents)"
 	done
 
@@ -783,7 +804,7 @@ add_device() {
 		[[ "$N" =~ ^[0-9]+$ && "$N" -ge 1 && "$N" -le "${#FOUND[@]}" ]] || { echo "Nothing added."; return; }
 		IFS=$'\t' read -r TARGET PROFILE D <<<"${FOUND[$((N - 1))]}"
 		get_ib "$TARGET" || return 0
-		( cd "$BUILD/$(ib_name "$TARGET")" && make info 2>/dev/null | grep -q "^$PROFILE:" ) || \
+		ib_has_profile "$TARGET" "$PROFILE" || \
 			{ echo "$PROFILE is in OpenWrt's list but not in the $TARGET Image Builder ($VER). Nothing added."; return; }
 	else
 		# No list (no Internet, or a release without one): the old way, by target
@@ -825,22 +846,57 @@ add_device() {
 			echo "  $R not added: $WHY."
 			continue
 		fi
-		if profiles | awk -v r="$R" -v p="$PROFILE" '$1 == r && $3 == p { f = 1 } END { exit !f }'; then
+		if in_profiles "$R" "$PROFILE"; then
 			echo "  $R $PROFILE is already in profiles.txt: left as it is."
 			continue
 		fi
 		MAP=$(uses_of "$R" "$PROFILE" "$TX2" "$TX5" "$SPEC")
 		echo "  $R on $PROFILE:"
 		uses_long "$MAP"
-		LINE=$(printf '%-9s %-15s %-26s %-4s %-4s %-3s %s' "$R" "$TARGET" "$PROFILE" "$TX2" "$TX5" "$UIOK" "$SPEC")
-		NEW="$NEW${LINE% }"$'\n'
+		NEW="$NEW$(profile_line "$R" "$TARGET" "$PROFILE" "$TX2" "$TX5" "$UIOK" "$SPEC")"$'\n'
 	done
 	[ -n "$NEW" ] || return 0
 	printf '\nTo add to profiles.txt:\n%s' "$NEW"
 	case "$(ask "Add? [Y/n] ")" in [nN]*) echo "Nothing added."; return ;; esac
-	[ -z "$(tail -c 1 "$HERE/profiles.txt")" ] || echo >> "$HERE/profiles.txt"   # last line not cut short
-	{ printf '# added %s from the build menu: not yet tested\n' "$(date +%F)"; printf '%s' "$NEW"; } >> "$HERE/profiles.txt"
+	append_lines "$NEW" "from the build menu"
 	echo "Added. It is now in the list."
+}
+
+# Is this role (or manual name) on this profile already a line of profiles.txt?
+in_profiles() { profiles | awk -v r="$1" -v p="$2" '$1 == r && $3 == p { f = 1 } END { exit !f }'; }
+
+# Does the target's Image Builder (fetched and checked once, kept) know this profile?
+ib_has_profile() { ( cd "$BUILD/$(ib_name "$1")" && make info 2>/dev/null | grep -q -F -x -- "$2:" ); }
+
+# One line of profiles.txt, in columns
+profile_line() {
+	local LINE
+	LINE=$(printf '%-9s %-15s %-26s %-4s %-4s %-3s %s' "$@")
+	echo "${LINE% }"
+}
+
+# Lines added at the end of profiles.txt, under a comment that says when, how, and "not yet tested"
+append_lines() {
+	[ -z "$(tail -c 1 "$HERE/profiles.txt")" ] || echo >> "$HERE/profiles.txt"   # last line not cut short
+	{ printf '# added %s %s: not yet tested\n' "$(date +%F)" "$2"; printf '%s' "$1"; } >> "$HERE/profiles.txt"
+}
+
+# One device line, checked and added without questions (./build.sh add, and the builder page). The
+# target's Image Builder is fetched first, to check that OpenWrt has this profile in this release
+add_line() {
+	local R=${1:-} TARGET=${2:-} PROFILE=${3:-} TX2=${4:-} TX5=${5:-} UIOK=${6:-} SPEC=${7:-} WHY MAP
+	[ "$#" -ge 6 ] || die "Usage: ./build.sh add <role> <target> <profile> <tx2> <tx5> <ui|-> [uses=...]
+  e.g. ./build.sh add feeder ath79/generic tplink_eap225-outdoor-v3 17 23 ui   (./build.sh find gives target and profile)"
+	WHY=$(bad_line "$R" "$TARGET" "$PROFILE" "$TX2" "$TX5" "$UIOK" "$SPEC" "${8:-}")
+	[ -z "$WHY" ] || die "Not added: $WHY."
+	if in_profiles "$R" "$PROFILE"; then echo "$R $PROFILE is already in profiles.txt: left as it is."; return 0; fi
+	get_ib "$TARGET" || die "Not added: no OpenWrt $VER Image Builder for $TARGET."
+	ib_has_profile "$TARGET" "$PROFILE" || die "Not added: the $TARGET Image Builder ($VER) has no profile $PROFILE."
+	MAP=$(uses_of "$R" "$PROFILE" "$TX2" "$TX5" "$SPEC")
+	echo "$R on $PROFILE:"
+	uses_long "$MAP"
+	append_lines "$(profile_line "$R" "$TARGET" "$PROFILE" "$TX2" "$TX5" "$UIOK" "$SPEC")"$'\n' "${ADDED_FROM:-with ./build.sh add}"
+	echo "Added to profiles.txt, marked \"not yet tested\"."
 }
 
 # The lines whose role is R, alone or joined with +, or the manual line named R
@@ -848,7 +904,7 @@ lines_of_role() { awk -v r="$1" '{ n = split($1, p, "+"); for (i = 1; i <= n; i+
 
 # Sets CHOSEN to the picked device lines (and VER, if the release was changed)
 menu() {
-	local LINES CH T i R P X2 X5 U S PICK OK MAP
+	local LINES CH T i R P X2 X5 U S PICK WORDS MAP
 	while :; do
 		mapfile -t LINES < <(profiles)
 		echo
@@ -875,22 +931,31 @@ menu() {
 			   if [[ "$T" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]]; then VER=$T; else echo "Not a release number."; fi
 			   continue ;;
 		esac
-		PICK=() OK=1
-		for T in $CH; do
-			if [[ "$T" =~ ^[0-9]+$ ]] && [ "$T" -ge 1 ] && [ "$T" -le "${#LINES[@]}" ]; then
-				PICK+=("${LINES[$((T - 1))]}")
-			elif S=$(printf '%s\n' "${LINES[@]}" | lines_of_role "$T") && [ -n "$S" ]; then
-				mapfile -t -O "${#PICK[@]}" PICK <<<"$S"
-			else
-				echo "'$T' is not in the list."; OK=0
-			fi
-		done
-		if [ "$OK" = 1 ] && [ "${#PICK[@]}" -gt 0 ]; then
-			CHOSEN=$(printf '%s\n' "${PICK[@]}" | awk '!seen[$0]++')     # each device once, even if picked twice
-			return
-		fi
+		read -r -a WORDS <<<"$CH"
+		if PICK=$(pick_lines "${WORDS[@]}") && [ -n "$PICK" ]; then CHOSEN=$PICK; return; fi
 	done
 }
+
+# The lines of profiles.txt picked by number (as the menu and  ./build.sh uses  number them) or by role,
+# each once even if picked twice. Fails, saying which, on a word that is neither
+pick_lines() {
+	local LINES T S PICK=() BAD=''
+	mapfile -t LINES < <(profiles)
+	for T in "$@"; do
+		if [[ "$T" =~ ^[0-9]+$ ]] && [ "$((10#$T))" -ge 1 ] && [ "$((10#$T))" -le "${#LINES[@]}" ]; then
+			PICK+=("${LINES[$((10#$T - 1))]}")
+		elif S=$(printf '%s\n' "${LINES[@]}" | lines_of_role "$T") && [ -n "$S" ]; then
+			mapfile -t -O "${#PICK[@]}" PICK <<<"$S"
+		else
+			BAD="$BAD '$T'"
+		fi
+	done
+	[ -z "$BAD" ] || { echo "Not in the list:$BAD (numbers 1 to ${#LINES[@]}, or a role: $ROLES)" >&2; return 1; }
+	[ "${#PICK[@]}" -eq 0 ] || printf '%s\n' "${PICK[@]}" | awk '!seen[$0]++'
+}
+
+# The number of a line of profiles.txt, as the menu shows it
+line_number() { profiles | awk -v l="$1" '$0 == l { print NR; exit }'; }
 
 # ---------------------------------------------------------------- SD card (Raspberry Pi)
 
@@ -913,24 +978,48 @@ for d in json.load(sys.stdin)["blockdevices"]:
 '
 }
 
-# Write an SD-card image (.img.gz) to a card. Asks for the image, the reader, then the disk name.
-# A card with a locked /home (label sparrows-home in its LUKS header, readable without the key) can
-# have its system rewritten alone: /home and its partition entry stay as they were.
+# The SD-card images there are to write: the factory .img.gz of the newest version, or any other
+sd_images() {
+	local IMGS i
+	shopt -s nullglob
+	IMGS=("$OUT"/latest/*factory*.img.gz)
+	# Some SD-card boards have one image only, named sysupgrade (rockchip, e.g. Radxa): it is also the
+	# card image. List it when there is no factory image beside it (seen 2026-11-28: it was missing)
+	for i in "$OUT"/latest/*sysupgrade*.img.gz; do
+		[ -e "${i/sysupgrade/factory}" ] || IMGS+=("$i")
+	done
+	[ "${#IMGS[@]}" -gt 0 ] || IMGS=("$OUT"/*/*factory*.img.gz "$OUT"/*.img.gz)
+	shopt -u nullglob
+	[ "${#IMGS[@]}" -eq 0 ] || printf '%s\n' "${IMGS[@]}"
+}
+
+# Unpacked on the fly, never to a file (a nest image is 1 GB). OpenWrt puts its metadata after the
+# gzip data: gzip warns "trailing garbage" and exits 2, which is fine
+unpack_img() { gzip -dc "$1" 2>/dev/null || [ $? -eq 2 ]; }
+
+# A locked /home on a card? Read from the partitions themselves (sudo: lsblk's labels come from udev,
+# which doesn't always know them). Prints its place in 512-byte sectors, "start size", or nothing.
+# sudo is checked first: a refused sudo must never pass for "no /home here"
+sd_home() {
+	local P L
+	"${SUDO[@]}" true || die "sudo did not run, so the card could not be read. Nothing written."
+	while read -r P L; do
+		[ "$L" = part ] || continue
+		[ "$("${SUDO[@]}" blkid -p -s LABEL -o value "$P" 2>/dev/null)" = sparrows-home ] || continue
+		echo "$(cat "/sys/class/block/${P#/dev/}/start") $(cat "/sys/class/block/${P#/dev/}/size")"
+	done < <(lsblk -lnpo NAME,TYPE "$1")
+}
+
+# Write an SD-card image (.img.gz) to a card, in the terminal. Asks for the image, the reader, then the
+# disk name. A card with a locked /home (label sparrows-home in its LUKS header, readable without the
+# key) can have its system rewritten alone: /home and its partition entry stay as they were.
 write_sd() {
-	local IMGS DISKS N IMG DEV SIZE MODEL BYTES P L HSTART='' HSIZE='' KEEP=0 i
+	local IMGS DISKS N IMG DEV SIZE MODEL HOME_AT HSTART='' HSIZE='' KEEP=0 i
 	[ -t 0 ] || die "Writing an SD card needs a terminal: it asks before erasing anything."
 	if [ -n "${1:-}" ]; then
 		IMGS=("$1")
 	else
-		shopt -s nullglob
-		IMGS=("$OUT"/latest/*factory*.img.gz)
-		# Some SD-card boards have one image only, named sysupgrade (rockchip, e.g. Radxa): it is also the
-		# card image. List it when there is no factory image beside it (seen 2026-11-28: it was missing)
-		for i in "$OUT"/latest/*sysupgrade*.img.gz; do
-			[ -e "${i/sysupgrade/factory}" ] || IMGS+=("$i")
-		done
-		[ "${#IMGS[@]}" -gt 0 ] || IMGS=("$OUT"/*/*factory*.img.gz "$OUT"/*.img.gz)
-		shopt -u nullglob
+		mapfile -t IMGS < <(sd_images)
 	fi
 	[ "${#IMGS[@]}" -gt 0 ] || { echo "No .img.gz in $OUT/latest: build an SD-card image (Raspberry Pi, Radxa...) first."; return 0; }
 	IMG=${IMGS[0]}
@@ -954,15 +1043,9 @@ write_sd() {
 	[[ "$N" =~ ^[0-9]+$ && "$N" -ge 1 && "$N" -le "${#DISKS[@]}" ]] || { echo "Cancelled, nothing written."; return 0; }
 	IFS=$'\t' read -r DEV SIZE MODEL <<<"${DISKS[$((N - 1))]}"
 
-	# A locked /home on this card? Read from the partitions themselves (sudo: lsblk's labels come from
-	# udev, which doesn't always know them). Its place, in 512-byte sectors
 	echo "Looking at the card (sudo asks for your password)..."
-	while read -r P L; do
-		[ "$L" = part ] || continue
-		[ "$(sudo blkid -p -s LABEL -o value "$P" 2>/dev/null)" = sparrows-home ] || continue
-		HSTART=$(cat "/sys/class/block/${P#/dev/}/start") HSIZE=$(cat "/sys/class/block/${P#/dev/}/size")
-	done < <(lsblk -lnpo NAME,TYPE "$DEV")
-
+	HOME_AT=$(sd_home "$DEV") || exit 1      # sudo refused: stop here, never guess "no /home"
+	read -r HSTART HSIZE <<<"$HOME_AT" || true
 	echo
 	if [ -n "$HSTART" ]; then
 		echo "This card holds a locked /home (sparrows-home, from $((HSTART / 2048)) MiB): the unit's"
@@ -983,37 +1066,40 @@ write_sd() {
 	lsblk -po NAME,SIZE,FSTYPE,LABEL,MOUNTPOINT "$DEV"
 	echo "and replaced by: $(basename "$IMG")"
 	[ "$(ask "To go on, type the disk name (${DEV#/dev/}): ")" = "${DEV#/dev/}" ] || { echo "Cancelled, nothing written."; return 0; }
+	sd_write_core "$IMG" "$DEV" "$KEEP" "$HSTART" "$HSIZE"
+}
 
-	# Unpacked on the fly, never to a file (a nest image is 1 GB). OpenWrt puts its metadata after the
-	# gzip data: gzip warns "trailing garbage" and exits 2, which is fine
-	unpack() { gzip -dc "$IMG" 2>/dev/null || [ $? -eq 2 ]; }
-	BYTES=$(unpack | wc -c) || die "Cannot unpack $IMG"
+# The writing itself, once the card is chosen and its name typed (the terminal above, or the page).
+# KEEP=1: the system only, /home kept at HSTART (sectors, HSIZE long); KEEP=0: the whole card
+sd_write_core() {
+	local IMG=$1 DEV=$2 KEEP=$3 HSTART=${4:-} HSIZE=${5:-} BYTES P
+	BYTES=$(unpack_img "$IMG" | wc -c) || die "Cannot unpack $IMG"
 	[ "$BYTES" -gt 0 ] || die "Empty image: $IMG"
 	if [ "$KEEP" = 1 ] && [ "$BYTES" -gt $((HSTART * 512)) ]; then
 		die "This image ($((BYTES / 1048576)) MiB) would run into /home (from $((HSTART / 2048)) MiB). Nothing written."
 	fi
 
 	for P in $(lsblk -lnpo NAME "$DEV"); do
-		if findmnt -rn -S "$P" >/dev/null; then sudo umount "$P"; fi
+		if findmnt -rn -S "$P" >/dev/null; then "${SUDO[@]}" umount "$P"; fi
 	done
 	if [ "$KEEP" = 0 ]; then
 		echo "Erasing the old partition table (sudo asks for your password)..."
-		sudo wipefs -a -q "$DEV"
+		"${SUDO[@]}" wipefs -a -q "$DEV"
 	fi
 	echo "Writing $((BYTES / 1048576)) MiB (sudo asks for your password)..."
-	unpack | sudo dd of="$DEV" bs=4M iflag=fullblock conv=fsync status=progress
+	unpack_img "$IMG" | "${SUDO[@]}" dd of="$DEV" bs=4M iflag=fullblock conv=fsync status=progress
 	sync
 	echo "Reading the card back..."
-	sudo blockdev --flushbufs "$DEV"
-	unpack | sudo cmp -n "$BYTES" - "$DEV" || die "The card does NOT match the image: write it again, or use another card."
+	"${SUDO[@]}" blockdev --flushbufs "$DEV"
+	unpack_img "$IMG" | "${SUDO[@]}" cmp -n "$BYTES" - "$DEV" || die "The card does NOT match the image: write it again, or use another card."
 	echo "OK: the card matches the image."
 	if [ "$KEEP" = 1 ]; then
 		# The image brought its own partition table, without /home: its entry goes back, same place
 		printf 'start=%s, size=%s, type=83\n' "$HSTART" "$HSIZE" | \
-			sudo sfdisk --append --no-reread --no-tell-kernel --wipe-partitions never -q "$DEV" || \
+			"${SUDO[@]}" sfdisk --append --no-reread --no-tell-kernel --wipe-partitions never -q "$DEV" || \
 			die "/home's partition entry could not be put back. Its data is still there: the unit puts it back at first boot, or by hand: start=$HSTART size=$HSIZE (sectors)"
-		sudo blockdev --rereadpt "$DEV" 2>/dev/null || true
-		[ "$(sudo blkid -p -O $((HSTART * 512)) -s LABEL -o value "$DEV" 2>/dev/null)" = sparrows-home ] || \
+		"${SUDO[@]}" blockdev --rereadpt "$DEV" 2>/dev/null || true
+		[ "$("${SUDO[@]}" blkid -p -O $((HSTART * 512)) -s LABEL -o value "$DEV" 2>/dev/null)" = sparrows-home ] || \
 			die "/home is not where it was: check with  sudo blkid -p -O $((HSTART * 512)) $DEV"
 		echo "OK: /home is kept, in its place."
 	fi
@@ -1109,23 +1195,240 @@ home_unlock() {
 	ssh "$T" sparrows-home open < "$F"
 }
 
+# ---------------------------------------------------------------- the builder page (builder/)
+
+# The page: a small server on this laptop only (127.0.0.1), which runs this script for the page. It
+# stays in the terminal it was started from: Ctrl+C there, or "Close" in the page, stops it
+open_page() {
+	command -v python3 >/dev/null || die "The builder page needs python3 (sudo apt install python3). Or: ./build.sh menu"
+	[ -f "$HERE/builder/sparrows-builder.py" ] || die "No builder/ next to build.sh. Or: ./build.sh menu"
+	exec python3 -I "$HERE/builder/sparrows-builder.py" "$@"
+}
+
+# ./build.sh find <words>: OpenWrt's devices whose name or profile holds every word
+find_cli() {
+	local LIST FOUND T P D
+	[ -n "${1:-}" ] || die "Usage: ./build.sh find <part of the model name>, e.g. ./build.sh find eap225"
+	LIST=$(device_list) || die "OpenWrt's device list could not be fetched: this needs Internet (not the Sparrows Wi-Fi)."
+	FOUND=$(find_devices "$LIST" "$1")
+	[ -n "$FOUND" ] || { echo "No device matching '$1' in OpenWrt $VER."; return 0; }
+	while IFS=$'\t' read -r T P D; do printf '%-44s %-18s %s\n' "$D" "$T" "$P"; done <<<"$FOUND"
+	echo "Then: ./build.sh add <role> <target> <profile> <tx2> <tx5> <ui|->   (roles: $ROLES)"
+}
+
+# For the builder page: short answers, one record per line, fields split by tabs. Not for a person to
+# read. Each check is the one the terminal makes; a refusal is "code: words" on stderr, and exit 1
+api() {
+	local CMD=${1:-} LIST C
+	[ "$#" -eq 0 ] || shift
+	case "$CMD" in
+		state)         api_state ;;
+		check)         api_check "$@" ;;
+		find)          LIST=$(device_list) || die "no-list: OpenWrt's device list could not be fetched (no Internet?)"
+		               find_devices "$LIST" "$*" ;;
+		add)           ADDED_FROM="from the builder page" add_line "$@" ;;
+		set-country)   C=$(printf '%s' "${1:-}" | tr '[:lower:]' '[:upper:]')
+		               [[ "$C" =~ ^[A-Z]{2}$ ]] || die "country: not two letters (ISO 3166)"
+		               # local.conf keeps its other lines
+		               { grep -v '^COUNTRY=' "$HERE/local.conf" 2>/dev/null || true; printf "COUNTRY='%s'\n" "$C"; } > "$HERE/local.conf.part"
+		               mv "$HERE/local.conf.part" "$HERE/local.conf"
+		               echo "$C" ;;
+		set-key)       api_set_key "$@" ;;
+		set-approvers) api_set_approvers ;;
+		add-admin-key) api_add_admin_key ;;
+		sd-images)     sd_images ;;
+		sd-disks)      sd_disks ;;
+		sd-look)       api_sd_look "$@" ;;
+		sd-write)      api_sd_write "$@" ;;
+		*)             die "api: unknown request '$CMD'" ;;
+	esac
+}
+
+# Everything the page shows: the release, the country, the keys, the tools, each line of profiles.txt
+# with what its interfaces do (or why it can't be built), and the images of the newest version
+api_state() {
+	local N=0 R T P X2 X5 U S REST WHY MAP PORTS U2 U5 RNS NEST NEED LOCK F K V A C MISSING=''
+	printf 'version\t%s\n' "$VERSION"
+	printf 'openwrt\t%s\n' "$VER"
+	printf 'country\t%s\n' "$COUNTRY"
+	printf 'roles\t%s\n' "$ROLES"
+	printf 'dir\t%s\n' "$HERE"
+	N=$({ cat "$HERE"/keys/*.pub 2>/dev/null || true; } | awk 'NF >= 2 && $1 ~ /^(ssh-|ecdsa-|sk-)/' | wc -l)
+	printf 'adminkeys\t%s\n' "$N"
+	for K in flyway hedge; do
+		F="$HERE/secrets/$K.key"
+		if [ ! -e "$F" ]; then V=missing; elif radio_key_ok "$F"; then V=ok; else V=bad; fi
+		printf 'key\t%s\t%s\n' "$K" "$V"
+	done
+	if [ ! -f "$HERE/keys/approvers.txt" ]; then V=missing
+	elif A=$(approver_keys 2>/dev/null); then V=$(printf '%s' "$A" | grep -c . || true)
+	else V=bad; fi
+	printf 'approvers\t%s\n' "$V"
+	for C in wget zstd tar make gcc perl rsync python3 sha256sum gpgv git; do
+		command -v "$C" >/dev/null || MISSING="$MISSING $C"
+	done
+	printf 'missing\t%s\n' "${MISSING# }"
+	if git -C "$HERE" rev-parse >/dev/null 2>&1; then
+		printf 'gituser\t%s\t%s\n' "$(git -C "$HERE" config user.name || true)" "$(git -C "$HERE" config user.email || true)"
+	fi
+	N=0
+	while read -r R T P X2 X5 U S REST; do
+		N=$((N + 1))
+		WHY=$(bad_line "$R" "$T" "$P" "$X2" "$X5" "${U:--}" "${S:-}" "${REST:-}")
+		if [ -n "$WHY" ]; then
+			printf 'line\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\tbad\t%s\n' "$N" "$R" "$T" "$P" "$X2" "$X5" "${U:--}" "${S:--}" "$WHY"
+			continue
+		fi
+		MAP=$(uses_of "$R" "$P" "$X2" "$X5" "${S:-}")
+		IFS='|' read -r PORTS U2 U5 RNS NEST <<<"$MAP"
+		NEED=''
+		if has "$U5" flyway; then NEED="$NEED flyway"; fi
+		if has "$U2" flyway; then NEED="$NEED hedge"; fi
+		LOCK=0
+		if [ "$RNS" = 1 ] && grep -q '^HOME_START_MB=' "$HERE/devices/$P/device.conf" 2>/dev/null; then LOCK=1; fi
+		NEED=${NEED# }
+		printf 'line\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\tok\t%s\t%s\t%s\n' "$N" "$R" "$T" "$P" "$X2" "$X5" "${U:--}" "${S:--}" "$MAP" "${NEED:--}" "$LOCK"
+	done < <(profiles)
+	if [ -d "$OUT/latest" ]; then
+		printf 'latest\t%s\n' "$(readlink "$OUT/latest" || echo latest)"
+		for F in "$OUT"/latest/*.bin "$OUT"/latest/*.img.gz; do
+			[ -f "$F" ] || continue
+			K=$(awk -v f="${F##*/}" '$2 == f || $2 == "*" f { print $1 }' "$OUT/latest/SHA256SUMS" 2>/dev/null || true)
+			printf 'image\t%s\t%s\t%s\n' "${F##*/}" "$(stat -c %s "$F")" "${K:--}"
+		done
+	fi
+}
+
+# A device line, checked as the build checks it: "ok <tab> what its interfaces do", or "bad <tab> why".
+# Then "exists" when it is already in profiles.txt
+api_check() {
+	local WHY MAP
+	WHY=$(bad_line "$@")
+	if [ -n "$WHY" ]; then printf 'bad\t%s\n' "$WHY"; return 0; fi
+	MAP=$(uses_of "$1" "$3" "$4" "$5" "${7:-}")
+	printf 'ok\t%s\n' "$MAP"
+	if in_profiles "$1" "$3"; then echo exists; fi
+}
+
+# A flyway's passphrase, made here (random) or given on stdin (the one the village already uses). One
+# that is already there is replaced only when asked: the units in service keep the old one, and lose
+# their link until they are updated with the new one
+api_set_key() {
+	local K=${1:-} HOW=${2:-} F V
+	case "$K" in flyway|hedge) ;; *) die "set-key: flyway or hedge" ;; esac
+	F="$HERE/secrets/$K.key"
+	[ ! -e "$F" ] || [ "${3:-}" = replace ] || die "exists: secrets/$K.key is already there, not replaced"
+	case "$HOW" in
+		random) V=$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32) ;;
+		given)  IFS= read -r V || true ;;
+		*)      die "set-key: random or given" ;;
+	esac
+	( umask 077; mkdir -p "$HERE/secrets"; printf '%s\n' "$V" > "$F.part" )
+	radio_key_ok "$F.part" || { rm -f "$F.part"; die "bad-key: one line of 8 to 63 printable ASCII characters (no accents)"; }
+	mv "$F.part" "$F"
+	chmod -R go-rwx "$HERE/secrets"
+	echo "secrets/$K.key"
+}
+
+# The approvers' public keys, one per line on stdin (none = /home opens by hand only). The whole list is
+# refused if one line is not a key, and above all if it is a Sideband identity backup: a PRIVATE key
+api_set_approvers() {
+	local L N=0 F="$HERE/keys/approvers.txt"
+	mkdir -p "$HERE/keys"
+	( umask 077; : > "$F.part" )
+	while IFS= read -r L || [ -n "$L" ]; do
+		L=${L//[[:space:]]/}
+		[ -n "$L" ] || continue
+		if [[ "$L" =~ ^[0-9a-fA-F]{128}$ ]]; then
+			echo "$L" >> "$F.part"; N=$((N + 1))
+		elif [[ "$L" =~ ^[A-Z2-7]{100,}=*$ ]]; then
+			rm -f "$F.part"; die "private-key: a Sideband identity backup, a PRIVATE key. Nothing kept: make a new identity in Sideband if it went anywhere"
+		else
+			rm -f "$F.part"; die "not-a-key: '${L:0:20}...' is not 128 hex characters (sparrows-approve id). Nothing kept"
+		fi
+	done
+	mv "$F.part" "$F"
+	echo "$N"
+}
+
+# An admin's SSH public key, on stdin: kept as type and key only, since the comment at the end of a
+# .pub file (often user@laptop) would name the admin. A private key is refused
+api_add_admin_key() {
+	local L T K N=''
+	IFS= read -r L || true
+	case "$L" in *PRIVATE*) die "private-key: a PRIVATE key. Nothing kept: give the .pub file" ;; esac
+	read -r T K _ <<<"$L" || true
+	{ [[ "${T:-}" =~ ^(ssh-|ecdsa-|sk-)[a-z0-9@.-]+$ ]] && [[ "${K:-}" =~ ^[A-Za-z0-9+/]{40,}=*$ ]]; } || \
+		die "not-a-key: not an SSH public key (one line that starts with ssh-ed25519, ssh-rsa, ecdsa-... or sk-...)"
+	mkdir -p "$HERE/keys"
+	if { cat "$HERE"/keys/*.pub 2>/dev/null || true; } | awk -v k="$K" '$2 == k { f = 1 } END { exit !f }'; then echo already; return 0; fi
+	[ ! -e "$HERE/keys/admin.pub" ] || { N=2; while [ -e "$HERE/keys/admin-$N.pub" ]; do N=$((N + 1)); done; N="-$N"; }
+	printf '%s %s\n' "$T" "$K" > "$HERE/keys/admin$N.pub"
+	echo "keys/admin$N.pub"
+}
+
+# A card reader of sd_disks, or a refusal: the page can only ever name one of those
+is_reader() { sd_disks | awk -F'\t' -v d="$1" '$1 == d { f = 1 } END { exit !f }'; }
+
+# What is on a card: its partitions as lsblk shows them, then where its locked /home starts (sudo)
+api_sd_look() {
+	local DEV=${1:-} H A B
+	is_reader "$DEV" || die "not-a-reader: $DEV is not a card reader or USB disk"
+	lsblk -po NAME,SIZE,FSTYPE,LABEL,MOUNTPOINT "$DEV" | sed 's/^/table\t/'
+	H=$(sd_home "$DEV") || exit 1
+	if [ -n "$H" ]; then read -r A B <<<"$H"; printf 'home\t%s\t%s\n' "$A" "$B"; else printf 'home\tnone\n'; fi
+}
+
+# The page's "Write": the same checks and the same writing as  ./build.sh sd. MODE: keep (rewrite the
+# system, keep /home), erase (the user saw the /home and chose to erase it), new (the user saw no /home:
+# if one is there now, it was not seen, so nothing is written). TYPED: the disk name the user typed
+api_sd_write() {
+	local IMG=${1:-} DEV=${2:-} MODE=${3:-} TYPED=${4:-} R O H HSTART='' HSIZE='' KEEP=0
+	R=$(realpath -e -- "$IMG" 2>/dev/null) && O=$(realpath -e -- "$OUT" 2>/dev/null) || die "no-image: no such image"
+	case "$R" in "$O"/*.img.gz) ;; *) die "no-image: not an SD-card image of build/images" ;; esac
+	is_reader "$DEV" || die "not-a-reader: $DEV is not a card reader or USB disk"
+	[ "$TYPED" = "${DEV#/dev/}" ] || die "name-differs: the name typed is not ${DEV#/dev/}. Nothing written"
+	H=$(sd_home "$DEV") || exit 1
+	read -r HSTART HSIZE <<<"$H" || true
+	case "$MODE" in
+		keep)  [ -n "$HSTART" ] || die "no-home: this card has no locked /home to keep. Nothing written"; KEEP=1 ;;
+		erase) ;;
+		new)   [ -z "$HSTART" ] || die "home-found: this card holds a locked /home that was not shown before. Nothing written: look at the card again" ;;
+		*)     die "mode: keep, erase or new" ;;
+	esac
+	sd_write_core "$R" "$DEV" "$KEEP" "$HSTART" "$HSIZE"
+}
+
 # ---------------------------------------------------------------- main
 
 ARG="${1:-}"
 MENU=0
-[ -z "$ARG" ] && [ -t 0 ] && [ -t 1 ] && MENU=1
 CHOSEN=''
-USAGE="Usage: ./build.sh [all|uses|<role>] | ./build.sh sd [image.img.gz] | ./build.sh home|unlock|approvers <unit address>"
+USAGE="Usage: ./build.sh [page|menu|all|uses] | ./build.sh <numbers and roles> | ./build.sh sd [image.img.gz]
+  | ./build.sh find <words> | ./build.sh add <line> | ./build.sh home|unlock|approvers <unit address>"
+# No word, in a terminal: the builder page on a desktop, the menu elsewhere (SSH, a console)
+if [ -z "$ARG" ] && [ -t 0 ] && [ -t 1 ]; then
+	if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v python3 >/dev/null && [ -f "$HERE/builder/sparrows-builder.py" ]; then
+		ARG=page
+	else
+		ARG=menu
+	fi
+fi
 case "$ARG" in
-	'')    if [ "$MENU" = 1 ]; then menu; else CHOSEN=$(profiles); fi ;;
+	'')    CHOSEN=$(profiles) ;;
+	page)  [ "$#" -eq 0 ] || shift; open_page "$@" ;;
+	menu)  { [ -t 0 ] && [ -t 1 ]; } || die "The menu needs a terminal."
+	       MENU=1; menu ;;
 	all|uses) CHOSEN=$(profiles) ;;
+	find)  shift; find_cli "$*"; exit 0 ;;
+	add)   shift; add_line "$@"; exit 0 ;;
+	api)   shift; api "$@"; exit 0 ;;
 	sd)    write_sd "${2:-}"; exit 0 ;;
 	home)  home_setup "${2:-}"; exit 0 ;;
 	unlock) home_unlock "${2:-}"; exit 0 ;;
 	approvers) home_approvers "${2:-}"; exit 0 ;;
 	-*|*/*) die "$USAGE" ;;
-	*)     CHOSEN=$(profiles | lines_of_role "$ARG")
-	       [ -n "$CHOSEN" ] || die "No line with role '$ARG' in profiles.txt (roles: $ROLES). $USAGE" ;;
+	*)     CHOSEN=$(pick_lines "$@") || die "$USAGE" ;;
 esac
 [ -n "$CHOSEN" ] || die "Nothing to build."
 
@@ -1140,9 +1443,10 @@ done <<<"$CHOSEN"
 # What each port and radio will do, shown before anything is built
 echo
 echo "OpenWrt $VER. To build, and what each interface will do:"
-while read -r ROLE TARGET PROFILE TX2 TX5 UIOK SPEC; do
+while IFS= read -r LINE; do
+	read -r ROLE TARGET PROFILE TX2 TX5 UIOK SPEC <<<"$LINE"
 	W=''; [ "$UI" = 1 ] && [ "${UIOK:--}" = ui ] && W='  + web interface'
-	echo "  $ROLE on $PROFILE ($TARGET)${SPEC:+, manual}$W"
+	printf '  %2s) %s\n' "$(line_number "$LINE")" "$ROLE on $PROFILE ($TARGET)${SPEC:+, manual}$W"
 	uses_long "$(uses_of "$ROLE" "$PROFILE" "$TX2" "$TX5" "${SPEC:-}")"
 done <<<"$CHOSEN"
 # Every nest image gets the same village address scheme: say so once
@@ -1199,7 +1503,12 @@ case "$BUILD" in *[[:space:]]*) die "The build folder $BUILD has a space in its 
 [ "$BUILD" = "$HERE/build" ] || echo "This folder's path has a space: the Image Builder works in $BUILD (images still go to $OUT)."
 : > "$BUILD/.built"; : > "$BUILD/.skipped"
 
-while read -r ROLE TARGET PROFILE TX2 TX5 UIOK SPEC; do
+I=0 N=$(printf '%s\n' "$CHOSEN" | grep -c .)
+while IFS= read -r LINE; do
+	read -r ROLE TARGET PROFILE TX2 TX5 UIOK SPEC <<<"$LINE"
+	I=$((I + 1))
+	echo
+	echo "=== Image $I of $N: line $(line_number "$LINE"), $ROLE on $PROFILE ($TARGET)"
 	build_one "$ROLE" "$TARGET" "$PROFILE" "$TX2" "$TX5" "${UIOK:--}" "${SPEC:-}" </dev/null
 done <<<"$CHOSEN"
 
