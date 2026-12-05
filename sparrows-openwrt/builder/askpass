@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""sudo's password helper (SUDO_ASKPASS) for the builder page.
+
+When the page writes an SD card, build.sh runs sudo -A, and sudo runs this file when it needs your
+password. It asks the builder page, which shows a password box, and prints what you typed for sudo,
+nothing else. Without the page (no address or key from it), it gives no password and sudo stops.
+It talks only to 127.0.0.1, never through a proxy."""
+import json
+import os
+import sys
+import urllib.request
+
+url = os.environ.get("SPARROWS_PAGE_URL", "")
+key = os.environ.get("SPARROWS_PAGE_KEY", "")
+if not url.startswith("http://127.0.0.1:") or not key:
+    sys.exit(1)
+req = urllib.request.Request(
+    url + "/api/askpass", method="POST",
+    data=json.dumps({"sudo": os.getppid()}).encode(),       # which sudo asks: a second ask = refused
+    headers={"X-Sparrows-Key": key, "Content-Type": "application/json", "Origin": url})
+try:
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=330) as r:
+        pw = r.read().decode("utf-8")
+except Exception:
+    sys.exit(1)
+if not pw:
+    sys.exit(1)
+sys.stdout.write(pw + "\n")
