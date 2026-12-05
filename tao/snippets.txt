@@ -21,7 +21,8 @@ cd sparrows-openwrt && mkdir -p keys secrets
 ### owrt-use
 # Layout:  sparrows-openwrt/profiles.txt   role, target, device, power per band, web interface, [uses=]
 #          sparrows-openwrt/uses.txt       what each port and radio does, per role
-#          sparrows-openwrt/build.sh       ./build.sh [all|uses|<role>], ./build.sh sd
+#          sparrows-openwrt/build.sh       ./build.sh [page|menu|all|uses|<numbers and roles>], ./build.sh sd
+#          sparrows-openwrt/builder/       the builder page: build in a browser (./build.sh on a desktop)
 #          sparrows-openwrt/common/ station/   files for every unit: base, ports and radios
 #          sparrows-openwrt/perch/ tree/ nest/ files only some units need (perch tool, Reticulum, nest)
 #          sparrows-openwrt/home/          the locked /home of a Pi that runs Reticulum
@@ -33,8 +34,12 @@ printf "COUNTRY='DE'\n" > local.conf                        # where the units st
 printf '%s' 'the-flyway-passphrase' > secrets/flyway.key   # 5 GHz flyway (perch) only: same as the running flyway
 head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32 > secrets/hedge.key   # 2.4 GHz flyway (hedge) only
 # Back up secrets/ offline now, with your SSH key: no other copy of the radio keys exists
-./build.sh                    # a menu: pick devices by number or role (Enter = all), n = add a device
+./build.sh                    # on a desktop: the builder page; over SSH: a menu (Enter = all, n = add a device)
+./build.sh menu               # the menu in the terminal, even on a desktop
 ./build.sh all                # no menu: every line of profiles.txt (also: perch, feeder, hedge, tree, nest)
+./build.sh 1 3 hedge          # no menu: lines 1 and 3 (numbered as ./build.sh uses shows them) and every hedge
+./build.sh find eap225        # OpenWrt's devices matching a model name: target and profile (needs Internet)
+./build.sh add feeder ath79/generic tplink_eap225-outdoor-v3 17 23 ui   # a line into profiles.txt, "not yet tested"
 COUNTRY=BR ./build.sh all     # another country than local.conf, for this build only
 ./build.sh uses               # only show what each port and radio of every line will do
 VER=25.12.x ./build.sh all    # another release (or v in the menu)
@@ -736,3 +741,17 @@ sudo umount /mnt/unithome && sudo cryptsetup close unithome
 
 # Card back in the unit, boot, open /home (an approver, or sparrows-unlock). Then on the unit:
 chown -R rns:rns /home/nomadnetwork/own
+### builder
+# On the admin laptop, in the build tree, on a desktop: the page opens in the browser
+cd sparrows/sparrows-openwrt
+./build.sh                         # the builder page. Keep this terminal open: Ctrl+C here closes the page
+./build.sh page --no-browser       # only print its address (http://127.0.0.1:8471/#<key>), to open it yourself
+./build.sh page --port 8472        # another port, when 8471 is taken
+./build.sh menu                    # the same work in the terminal, without the page
+
+# Verify: the page listens on the laptop itself only
+ss -ltn | grep ':8471 '            # 127.0.0.1:8471, never 0.0.0.0:8471 or *:8471
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8471/api/state   # 403: refused without the key
+
+# Undo: "Close the builder" in the page, or Ctrl+C in its terminal. Nothing stays running,
+# nothing is installed: the page is three files in builder/
