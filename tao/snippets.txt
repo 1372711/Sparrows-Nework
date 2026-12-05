@@ -478,7 +478,7 @@ sparrows-home status                        # Pi nest or tree: is /home open? (s
 # Stuck: back to the image's defaults (the role stays, changes by hand are gone)
 firstboot && reboot
 ### home-approvers
-# Not yet tested on a unit (the exchange was tested on a laptop, 2026-11-22).
+# Accept tested on a nest and a tree (2026-11-28, again 2026-12-05). Reject and erase: on a laptop only.
 # ---- Each approver, once, on the laptop or phone (Termux) they will answer from ----
 python3 -m pip install rns==1.6.1            # the version the units run (tree/role.conf)
 cp sparrows-openwrt/approver/sparrows-approve ~/ && chmod +x ~/sparrows-approve
@@ -604,7 +604,8 @@ sed -i '12d' "$F"                            # remove line 12 (the number grep p
 # "Leave a trace", press "Leave it here": the page says thank you and shows the trace on top.
 # Undo: nothing to undo; the page is in the image (pages/guestbook.mu), the book is plain text.
 ### nest-card
-# Not yet tested. The nest's two addresses, for the paper notice. Read them over SSH: the SSH key
+# The card on the welcome page: tested 2026-12-05 (nest-9b58). The rest: not yet tested.
+# The nest's two addresses, for the paper notice. Read them over SSH: the SSH key
 # proves this is the nest; the welcome page comes over plain HTTP and anyone could change it
 /usr/lib/sparrows/village-card show
 #   unit         nest-feeder-9b58

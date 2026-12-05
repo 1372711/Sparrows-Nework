@@ -11,7 +11,7 @@
 #   village-card show         print what the page shows, for the paper notice. Read it over SSH: the
 #                             welcome page comes over plain HTTP, anyone could change it on the way
 # Only public values leave the unit: destination hashes, never a key.
-# Status: checked 2026-12-03 on a laptop with the pinned wheels; NOT YET TESTED on OpenWrt.
+# Status: tested 2026-12-05 on a Pi nest (nest-9b58): the welcome page shows both addresses.
 import fcntl, json, os, re, socket, sys, time
 
 OUT = "/www/sparrows/village"
