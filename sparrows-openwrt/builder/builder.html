@@ -160,6 +160,7 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-si
       <div class="code"><code>ssh-keygen -t ed25519 -C "sparrows-admin"</code><button type="button" data-copy data-t="copy"></button></div>
       <div class="actions"><button class="btn" type="button" data-act="refresh" data-t="check-again"></button></div>
     </div>
+    <p class="note" id="admin-none-c" data-t="admin-make-c" hidden></p>
     <details>
       <summary data-t="admin-paste-h"></summary>
       <p class="small" data-t="admin-paste-what"></p>
@@ -187,6 +188,7 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-si
     <p class="note" data-th="radio-warn"></p>
     <p class="note small" data-th="radio-backup"></p>
     <div class="actions"><button class="btn" type="button" data-open="secrets" data-t="open-secrets"></button></div>
+    <p class="small" id="secrets-path" hidden><span data-t="on-computer"></span> <code></code></p>
   </div>
 
   <div class="card" id="c-appr">
@@ -292,7 +294,21 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-si
   <!-- ================================================================ 4. SD card -->
   <h2 id="s4"><span class="num">4</span><span data-t="s4"></span></h2>
   <p data-th="s4-intro"></p>
-  <div class="card">
+  <div class="card" id="sd-imager" hidden>
+    <h3 data-t="imager-h"></h3>
+    <p data-t="imager-why"></p>
+    <ol>
+      <li data-th="imager-1"></li>
+      <li data-th="imager-2"></li>
+      <li data-t="imager-3"></li>
+      <li data-t="imager-4"></li>
+      <li data-t="imager-5"></li>
+    </ol>
+    <p class="small"><span data-t="on-computer"></span> <code id="imager-path"></code></p>
+    <ul id="imager-files"></ul>
+    <p class="note danger small" data-th="imager-home"></p>
+  </div>
+  <div class="card" id="sd-writer">
     <div class="field">
       <span data-t="sd-image"></span>
       <div class="actions"><select id="sd-image"></select><button class="btn" type="button" id="sd-images-btn" data-t="check-again"></button></div>
@@ -343,12 +359,12 @@ var T = {
   s2: ["Choose the stations", "Choisir les stations", "Elegir las estaciones"],
   s3: ["Build", "Construire", "Construir"],
   s4: ["Write an SD card", "Écrire une carte SD", "Escribir una tarjeta SD"],
-  nokey: ["This page was opened without its key. Open the address printed in the terminal where you typed <code>./build.sh</code>: it ends with <code>#</code> and a key.",
-          "Cette page a été ouverte sans sa clé. Ouvrez l'adresse affichée dans le terminal où vous avez tapé <code>./build.sh</code> : elle finit par <code>#</code> et une clé.",
-          "Esta página se abrió sin su clave. Abra la dirección que aparece en el terminal donde tecleó <code>./build.sh</code>: termina con <code>#</code> y una clave."],
-  lost: ["The builder doesn't answer. Is its terminal window still open? Start it again with <code>./build.sh</code>, then use the new address.",
-         "L'atelier ne répond pas. Sa fenêtre de terminal est-elle encore ouverte ? Relancez-le avec <code>./build.sh</code>, puis utilisez la nouvelle adresse.",
-         "El taller no responde. ¿Sigue abierta su ventana de terminal? Vuelva a lanzarlo con <code>./build.sh</code> y use la nueva dirección."],
+  nokey: ["This page was opened without its key. Open the address printed in the window where the builder started (<code>./build.sh</code>, or the launcher you double-clicked): it ends with <code>#</code> and a key.",
+          "Cette page a été ouverte sans sa clé. Ouvrez l'adresse affichée dans la fenêtre où l'atelier a démarré (<code>./build.sh</code>, ou le lanceur sur lequel vous avez double-cliqué) : elle finit par <code>#</code> et une clé.",
+          "Esta página se abrió sin su clave. Abra la dirección que aparece en la ventana donde arrancó el taller (<code>./build.sh</code>, o el lanzador en el que hizo doble clic): termina con <code>#</code> y una clave."],
+  lost: ["The builder doesn't answer. Is its window still open? Start it again (<code>./build.sh</code>, or the launcher you double-clicked), then use the new address.",
+         "L'atelier ne répond pas. Sa fenêtre est-elle encore ouverte ? Relancez-le (<code>./build.sh</code>, ou le lanceur sur lequel vous avez double-cliqué), puis utilisez la nouvelle adresse.",
+         "El taller no responde. ¿Sigue abierta su ventana? Vuelva a lanzarlo (<code>./build.sh</code>, o el lanzador en el que hizo doble clic) y use la nueva dirección."],
 
   // 1. Get ready
   "s1-intro": ["Done once. What you set here stays on this computer: never in git, never in the kit you share.",
@@ -369,6 +385,10 @@ var T = {
   "admin-make": ["You have no SSH key yet. Make one: open a terminal, type the line below and press Enter. Press Enter again to keep the usual place, then choose a passphrase (it protects the key if this computer is stolen). Then come back here.",
                  "Vous n'avez pas encore de clé SSH. Créez-en une : ouvrez un terminal, tapez la ligne ci-dessous et appuyez sur Entrée. Appuyez encore sur Entrée pour garder l'emplacement habituel, puis choisissez une phrase de passe (elle protège la clé si cet ordinateur est volé). Puis revenez ici.",
                  "Aún no tiene clave SSH. Cree una: abra un terminal, teclee la línea de abajo y pulse Intro. Pulse Intro otra vez para dejar el sitio habitual, y elija una frase de paso (protege la clave si le roban este ordenador). Después vuelva aquí."],
+  "admin-make-c": ["No SSH key was found when the builder started. Close the builder (the button at the bottom of this page), then double-click the launcher again: it offers to make one. Or paste another admin's key below.",
+                   "Aucune clé SSH n'a été trouvée au démarrage de l'atelier. Fermez l'atelier (le bouton en bas de cette page), puis double-cliquez à nouveau sur le lanceur : il propose d'en créer une. Ou collez ci-dessous la clé d'un autre admin.",
+                   "No se encontró ninguna clave SSH al arrancar el taller. Cierre el taller (el botón al final de esta página) y vuelva a hacer doble clic en el lanzador: le propone crear una. O pegue abajo la clave de otro administrador."],
+  "on-computer": ["On your computer:", "Sur votre ordinateur :", "En su ordenador:"],
   "admin-paste-h": ["Another admin's key", "La clé d'un autre admin", "La clave de otro administrador"],
   "admin-paste-what": ["Paste the content of their .pub file: one line that starts with ssh-ed25519 (or ssh-rsa, ecdsa-…). Only the type and the key are kept: the comment at the end, which often names the person, is dropped.",
                        "Collez le contenu de son fichier .pub : une ligne qui commence par ssh-ed25519 (ou ssh-rsa, ecdsa-…). Seuls le type et la clé sont gardés : le commentaire de la fin, qui nomme souvent la personne, est retiré.",
@@ -633,11 +653,19 @@ var T = {
   // End
   quit: ["Close the builder", "Fermer l'atelier", "Cerrar el taller"],
   "quit-busy": ["Something is running: stop it first, or wait.", "Quelque chose tourne : arrêtez-le d'abord, ou attendez.", "Hay algo en marcha: deténgalo antes, o espere."],
-  foot: ["Everything here is also done in a terminal: <code>./build.sh menu</code>, or <code>./build.sh all</code> from a script. The page runs <code>build.sh</code> itself, so both always build the same images.",
-         "Tout ceci se fait aussi dans un terminal : <code>./build.sh menu</code>, ou <code>./build.sh all</code> depuis un script. La page lance <code>build.sh</code> lui-même : les deux construisent toujours les mêmes images.",
-         "Todo esto se hace también en un terminal: <code>./build.sh menu</code>, o <code>./build.sh all</code> desde un script. La página lanza el propio <code>build.sh</code>: los dos construyen siempre las mismas imágenes."],
+  foot: ["On Linux, everything here is also done in a terminal: <code>./build.sh menu</code>, or <code>./build.sh all</code> from a script. The page runs <code>build.sh</code> itself, so both always build the same images.",
+         "Sous Linux, tout ceci se fait aussi dans un terminal : <code>./build.sh menu</code>, ou <code>./build.sh all</code> depuis un script. La page lance <code>build.sh</code> lui-même : les deux construisent toujours les mêmes images.",
+         "En Linux, todo esto se hace también en un terminal: <code>./build.sh menu</code>, o <code>./build.sh all</code> desde un script. La página lanza el propio <code>build.sh</code>: los dos construyen siempre las mismas imágenes."],
   "closed-h": ["The builder is closed", "L'atelier est fermé", "El taller está cerrado"],
-  closed: ["You can close this tab. To come back: <code>./build.sh</code> in the build folder.", "Vous pouvez fermer cet onglet. Pour revenir : <code>./build.sh</code> dans le dossier de build.", "Puede cerrar esta pestaña. Para volver: <code>./build.sh</code> en la carpeta de construcción."]
+  closed: ["You can close this tab. To come back: <code>./build.sh</code> in the build folder, or the launcher you double-clicked.", "Vous pouvez fermer cet onglet. Pour revenir : <code>./build.sh</code> dans le dossier de build, ou le lanceur sur lequel vous avez double-cliqué.", "Puede cerrar esta pestaña. Para volver: <code>./build.sh</code> en la carpeta de construcción, o el lanzador en el que hizo doble clic."],
+  "imager-h": ["With Raspberry Pi Imager", "Avec Raspberry Pi Imager", "Con Raspberry Pi Imager"],
+  "imager-why": ["The builder runs in a container here, which can't reach your card reader. Raspberry Pi Imager writes the card instead: it runs on Windows, macOS and Linux.", "Ici l'atelier tourne dans un conteneur, qui n'atteint pas votre lecteur de cartes. Raspberry Pi Imager écrit la carte à sa place : il tourne sous Windows, macOS et Linux.", "Aquí el taller funciona en un contenedor, que no llega a su lector de tarjetas. Raspberry Pi Imager escribe la tarjeta en su lugar: funciona en Windows, macOS y Linux."],
+  "imager-1": ["Install Raspberry Pi Imager once, from <code>raspberrypi.com/software</code>.", "Installez Raspberry Pi Imager une fois, depuis <code>raspberrypi.com/software</code>.", "Instale Raspberry Pi Imager una vez, desde <code>raspberrypi.com/software</code>."],
+  "imager-2": ["Open it. For the system, choose <strong>Use custom</strong>, then the file below (it ends in <code>factory.img.gz</code>).", "Ouvrez-le. Pour le système, choisissez <strong>Use custom</strong> (personnalisé), puis le fichier ci-dessous (il finit par <code>factory.img.gz</code>).", "Ábralo. Para el sistema, elija <strong>Use custom</strong> (personalizado), y después el archivo de abajo (termina en <code>factory.img.gz</code>)."],
+  "imager-3": ["For the storage, choose your card. Read its size: a 1 TB “card” is a backup disk.", "Pour le stockage, choisissez votre carte. Lisez sa taille : une « carte » de 1 To, c'est un disque de sauvegarde.", "Para el almacenamiento, elija su tarjeta. Lea su tamaño: una «tarjeta» de 1 TB es un disco de copias."],
+  "imager-4": ["If it offers to customise the system (Wi-Fi, user, SSH), refuse: a Sparrows image sets itself up.", "S'il propose de personnaliser le système (Wi-Fi, utilisateur, SSH), refusez : une image Sparrows se règle toute seule.", "Si le propone personalizar el sistema (Wi-Fi, usuario, SSH), rechácelo: una imagen Sparrows se configura sola."],
+  "imager-5": ["Write. It erases the whole card, then checks it.", "Écrivez. Cela efface toute la carte, puis la vérifie.", "Escriba. Borra toda la tarjeta, y luego la comprueba."],
+  "imager-home": ["A card that already holds a locked <code>/home</code> (a nest or a tree in service): don't rewrite it here, its <code>/home</code> would be lost. Update the station over SSH instead: sysupgrade keeps <code>/home</code> (handbook, “Update a running station”).", "Une carte qui contient déjà un <code>/home</code> verrouillé (un nid ou un arbre en service) : ne la réécrivez pas ici, son <code>/home</code> serait perdu. Mettez plutôt la station à jour par SSH : sysupgrade garde <code>/home</code> (manuel, « Mettre à jour une station en service »).", "Una tarjeta que ya tiene un <code>/home</code> cerrado (un nido o un árbol en servicio): no la reescriba aquí, su <code>/home</code> se perdería. Actualice la estación por SSH: sysupgrade conserva <code>/home</code> (manual, «Actualizar una estación en servicio»)."]
 };
 var IDX = { en: 0, fr: 1, es: 2 };
 var lang = "en";
@@ -736,6 +764,11 @@ function ifTable(x){
   row(t("services"), x.nest ? t("s-nest") : x.reticulum ? t("s-reticulum") : t("s-none"));
   return dl;
 }
+// A folder of the build tree, as the person's computer names it (in the container: the launcher says)
+function hostPath(sub){
+  var d = S.hostdir || "", sep = d.indexOf("\\") >= 0 ? "\\" : "/";
+  return d + sep + sub.split("/").join(sep);
+}
 function isSD(l){ return /^bcm27xx\//.test(l.target) || /rpi|raspberry/i.test(l.profile); }
 
 // ------------------------------------------------------------------ render
@@ -770,7 +803,13 @@ function renderReady(){
       mine.appendChild(row);
     });
   }
-  $("admin-none").hidden = !!(S.sshkeys && S.sshkeys.length) || n > 0;
+  var noKey = !(S.sshkeys && S.sshkeys.length) && !n;
+  $("admin-none").hidden = !noKey || S.container;
+  $("admin-none-c").hidden = !noKey || !S.container;
+  // In the container the page can't open a folder: it says where it is
+  document.querySelector("[data-open=secrets]").hidden = S.container;
+  $("secrets-path").hidden = !S.container;
+  $("secrets-path").querySelector("code").textContent = S.container ? hostPath("secrets") : "";
 
   // Country
   var c = S.country || "";
@@ -815,7 +854,7 @@ function renderReady(){
   $("pc-missing").hidden = !miss.length;
   $("pc-ok").hidden = !!miss.length;
   $("pc-list").textContent = miss.join(" ");
-  $("pc-dir").textContent = S.dir || "";
+  $("pc-dir").textContent = (S.container && S.hostdir) || S.dir || "";
   $("pc-version").textContent = S.version || "";
   $("pc-dirty").hidden = !/-dirty$/.test(S.version || "");
   var g = S.gituser, id = $("pc-ident");
@@ -930,7 +969,8 @@ function renderImages(){
     el("h3", { text: t("images-h") }),
     el("p", { "class": "small", text: tf("images-ver", { v: S.latest || "" }) }),
     el("div", { "class": "tw" }, [el("table", {}, [el("thead", {}, [el("tr", {}, [el("th", { text: t("img-file") }), el("th", { text: t("img-for") }), el("th", { text: t("img-size") })])]), tb])]),
-    el("div", { "class": "actions" }, [el("button", { "class": "btn", type: "button", text: t("open-images"), onclick: function(){ call("/api/open", { which: "images" }); } })]),
+    S.container ? el("p", { "class": "small" }, [t("on-computer") + " ", el("code", { text: hostPath("build/images/latest") })])
+      : el("div", { "class": "actions" }, [el("button", { "class": "btn", type: "button", text: t("open-images"), onclick: function(){ call("/api/open", { which: "images" }); } })]),
     el("p", { "class": "small muted", text: t("images-next") })
   ]));
 }
@@ -1101,6 +1141,17 @@ $("sd-look").addEventListener("click", function(){
   call("/api/sd-look", { dev: sd.dev }).then(function(r){ if (r.ok) follow(); else alert(refusal(r)); });
 });
 function renderSD(){
+  // In the container: Raspberry Pi Imager writes the card, from the files listed here
+  var c = !!(S && S.container);
+  $("sd-imager").hidden = !c;
+  $("sd-writer").hidden = c;
+  if (c) {
+    $("imager-path").textContent = hostPath("build/images/latest");
+    var ul = clear($("imager-files"));
+    sd.images.forEach(function(i){ ul.appendChild(el("li", {}, [el("code", { text: i.name }), " (" + mib(i.size) + ")"])); });
+    if (!sd.images.length) ul.appendChild(el("li", { text: t("sd-noimage") }));
+    return;
+  }
   var s = $("sd-image"), keep = s.value;
   clear(s);
   sd.images.forEach(function(i){ s.appendChild(el("option", { value: i.path, text: i.name + " (" + mib(i.size) + ")" })); });

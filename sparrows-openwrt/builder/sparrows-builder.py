@@ -15,6 +15,11 @@ Safety (the Sparrows Tao, "Security audit"):
   rebinding), and an Origin header, when there is one, must be this address too.
 - Secrets (a radio key, an admin key, the sudo password) go to build.sh on stdin, or to sudo through its
   askpass helper: never on a command line, never in the log, never written by this server.
+
+In the builder's container (--container, for Windows and macOS: Containerfile, build-windows.cmd,
+build-mac.command), it listens inside the container, and the launcher publishes that port on the
+computer's 127.0.0.1 only. The launcher makes the key and opens the page; it shares copies of the
+person's SSH public keys only, never a private key. --container refuses to run outside a container.
 """
 import argparse
 import hmac
@@ -40,6 +45,8 @@ ASKPASS = HERE / "askpass"
 
 KEY = secrets.token_urlsafe(24)
 PORT = 0                                        # set once the server listens
+CONTAINER = False                               # --container: in the builder's container
+HOST_DIR = ""                                   # there, the build folder as the person's computer names it
 MAX_BODY = 64 * 1024
 KEEP_LINES = 4000                               # the log keeps the last lines of a job
 
@@ -88,7 +95,8 @@ def state():
     """What the page shows: build.sh's answer to "api state", made into one JSON object"""
     ok, out, code, words = api(["state"])
     st = {"ok": ok, "error": None if ok else words, "lines": [], "images": [], "keys": {},
-          "sshkeys": ssh_keys(), "job": JOB.summary() if JOB else None, "tao": TAO.is_file()}
+          "sshkeys": ssh_keys(), "job": JOB.summary() if JOB else None, "tao": TAO.is_file(),
+          "container": CONTAINER, "hostdir": HOST_DIR}
     for row in out.splitlines():
         f = row.split("\t")
         k = f[0]
@@ -134,7 +142,8 @@ def ssh_keys():
         except OSError:
             pass
     out = []
-    for f in sorted((Path.home() / ".ssh").glob("*.pub")):
+    # In the container: the copies of the person's public keys the launcher shares (SPARROWS_SSH_DIR)
+    for f in sorted(Path(os.environ.get("SPARROWS_SSH_DIR") or Path.home() / ".ssh").glob("*.pub")):
         try:
             p = f.read_text(errors="replace").split()
         except OSError:
@@ -423,7 +432,7 @@ class Handler(BaseHTTPRequestHandler):
             if not re.match(r"^[A-Za-z0-9_.@-]+\.pub$", f):
                 return self._answer(False, "", "not-a-key", "not a .pub file")
             try:
-                text = (Path.home() / ".ssh" / f).read_text(errors="replace")
+                text = (Path(os.environ.get("SPARROWS_SSH_DIR") or Path.home() / ".ssh") / f).read_text(errors="replace")
             except OSError:
                 return self._answer(False, "", "not-a-key", "cannot read ~/.ssh/" + f)
         text = str(text or "").strip().splitlines()[0] if str(text or "").strip() else ""
@@ -555,7 +564,7 @@ class Handler(BaseHTTPRequestHandler):
     def post_open(self, b):
         where = {"images": KIT / "build" / "images" / "latest", "secrets": KIT / "secrets", "keys": KIT / "keys"}
         p = where.get(b.get("which"))
-        if not p or not p.is_dir():
+        if CONTAINER or not p or not p.is_dir():          # in the container: the page shows the path instead
             return self._send(200, {"ok": False})
         try:
             subprocess.Popen(["xdg-open", str(p.resolve())], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -588,12 +597,24 @@ def file_size(p):
         return 0
 
 
+def stop_signal(signum, frame):
+    raise KeyboardInterrupt
+
+
+def in_container():
+    """A container engine's own marks: Docker writes /.dockerenv, Podman /run/.containerenv"""
+    return os.environ.get("SPARROWS_CONTAINER") == "1" and (os.path.exists("/.dockerenv")
+                                                             or os.path.exists("/run/.containerenv"))
+
+
 def main():
-    global PORT
+    global PORT, KEY, CONTAINER, HOST_DIR
     ap = argparse.ArgumentParser(description="The Sparrows builder page, on this laptop only (127.0.0.1)")
     ap.add_argument("--port", type=int, default=0,
                     help="a port of your choice (default: 8471, or any free one when it is taken)")
     ap.add_argument("--no-browser", action="store_true", help="only print the address")
+    ap.add_argument("--container", action="store_true",
+                    help="in the builder's container only (the launchers use it): listen inside the container")
     a = ap.parse_args()
     if not BUILD_SH.is_file() or not PAGE.is_file():
         sys.exit("build.sh or builder.html is missing next to this file")
@@ -602,13 +623,26 @@ def main():
             os.chmod(ASKPASS, 0o755)               # a copy that lost its modes (not from git)
     except OSError:
         pass
-    # The same port each time when it is free, so the page keeps its language from one day to the next
-    try:
-        srv = ThreadingHTTPServer(("127.0.0.1", a.port or 8471), Handler)
-    except OSError:
-        if a.port:
-            sys.exit("Port %d is taken: choose another one with --port" % a.port)
-        srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    if a.container:
+        # Listening on every address of the container is safe only inside one: there the launcher
+        # publishes the port on the computer's 127.0.0.1. Anywhere else it would open the page to the
+        # whole network, so it refuses
+        if not in_container():
+            sys.exit("--container is for the builder's container only. On Linux: ./build.sh")
+        CONTAINER = True
+        k = os.environ.get("SPARROWS_PAGE_KEY", "")
+        if re.match(r"^[A-Za-z0-9_-]{32,128}$", k):
+            KEY = k                                  # made by the launcher, which opens the page with it
+        HOST_DIR = os.environ.get("SPARROWS_HOST_DIR", "")[:400]
+        srv = ThreadingHTTPServer(("0.0.0.0", 8471), Handler)
+    else:
+        # The same port each time when it is free, so the page keeps its language from one day to the next
+        try:
+            srv = ThreadingHTTPServer(("127.0.0.1", a.port or 8471), Handler)
+        except OSError:
+            if a.port:
+                sys.exit("Port %d is taken: choose another one with --port" % a.port)
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     srv.daemon_threads = True
     PORT = srv.server_address[1]
     url = "http://127.0.0.1:%d/#%s" % (PORT, KEY)
@@ -616,11 +650,14 @@ def main():
     print("  EN  It opens in your browser; if not, open this address. Keep this window open: Ctrl+C here closes the page.")
     print("  FR  Elle s'ouvre dans le navigateur ; sinon, ouvrez cette adresse. Gardez cette fenêtre ouverte : Ctrl+C ici ferme la page.")
     print("  ES  Se abre en el navegador; si no, abra esta dirección. Deje esta ventana abierta: Ctrl+C aquí cierra la página.")
-    if os.geteuid() == 0:
+    if os.geteuid() == 0 and not CONTAINER:
         print("  Running as root: better as your own user (the build needs no root; the SD card asks for sudo).")
     sys.stdout.flush()
-    if not a.no_browser:
+    if not a.no_browser and not CONTAINER:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+    # A stop from the container engine (SIGTERM) closes it as Ctrl+C does. As the container's first
+    # process it would otherwise be ignored, and the engine would kill it ten seconds later
+    signal.signal(signal.SIGTERM, stop_signal)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
