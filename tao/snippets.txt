@@ -755,3 +755,17 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8471/api/state   # 403
 
 # Undo: "Close the builder" in the page, or Ctrl+C in its terminal. Nothing stays running,
 # nothing is installed: the page is three files in builder/
+### builder-container
+# Windows: in the sparrows-openwrt folder, double-click build-windows.cmd
+# Mac: in the sparrows-openwrt folder, double-click build-mac.command
+#   or from a Terminal:  cd sparrows/sparrows-openwrt && ./build-mac.command
+
+# Verify, in PowerShell (Windows) or Terminal (Mac), while the page is open:
+docker ps --format "{{.Names}} {{.Ports}}"   # sparrows-builder 127.0.0.1:8471->8471/tcp, never 0.0.0.0
+#   with Podman:  podman ps --format "{{.Names}} {{.Ports}}"
+
+# Undo: "Close the builder" in the page, or Ctrl+C in its window: the container goes away by itself.
+# The space it keeps (the small Linux, the Image Builder's downloads): in the app's Images and Volumes
+# pages, or
+docker image rm sparrows-builder
+docker volume rm sparrows-work
