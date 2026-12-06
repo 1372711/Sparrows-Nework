@@ -142,8 +142,9 @@ identity_check() {
 		echo "  Identity: an e-mail address in a file that goes into the images. Is it someone's?"
 		printf '%s\n' "$HITS" | head -n 5 | sed 's/^/    /'
 	fi
-	# The radio keys and passphrases: readable by you only
-	[ ! -d "$HERE/secrets" ] || chmod -R go-rwx "$HERE/secrets"
+	# The radio keys and passphrases: readable by you only. A Windows folder shared with the builder's
+	# container has no such rights (the container is the only one reading it there)
+	[ ! -d "$HERE/secrets" ] || chmod -R go-rwx "$HERE/secrets" 2>/dev/null || true
 }
 
 # The approvers' public keys from keys/approvers.txt: 128 hex characters each, one per line, the rest
@@ -544,6 +545,10 @@ build_one() (
 	if [ "$WITH_UI" = 1 ]; then
 		cp -a "$HERE/ui/files/." "$F/"
 	fi
+	# Nothing in the image writable by others than root: a unit runs services as other users (rns), and
+	# a file they could change and root runs would hand them root. Files from a Windows folder shared
+	# with the builder's container arrive writable by all (seen on such shares; the kit has none)
+	chmod -R go-w "$F"
 	chmod 755 "$F"/etc/uci-defaults/*
 	for D in usr/sbin usr/bin etc/init.d; do
 		if [ -d "$F/$D" ]; then chmod 755 "$F/$D"/*; fi
@@ -1290,7 +1295,7 @@ api_state() {
 		printf 'line\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\tok\t%s\t%s\t%s\n' "$N" "$R" "$T" "$P" "$X2" "$X5" "${U:--}" "${S:--}" "$MAP" "${NEED:--}" "$LOCK"
 	done < <(profiles)
 	if [ -d "$OUT/latest" ]; then
-		printf 'latest\t%s\n' "$(readlink "$OUT/latest" || echo latest)"
+		printf 'latest\t%s\n' "$(readlink "$OUT/latest" || cat "$OUT/latest.txt" 2>/dev/null || echo latest)"
 		for F in "$OUT"/latest/*.bin "$OUT"/latest/*.img.gz; do
 			[ -f "$F" ] || continue
 			K=$(awk -v f="${F##*/}" '$2 == f || $2 == "*" f { print $1 }' "$OUT/latest/SHA256SUMS" 2>/dev/null || true)
@@ -1326,7 +1331,7 @@ api_set_key() {
 	( umask 077; mkdir -p "$HERE/secrets"; printf '%s\n' "$V" > "$F.part" )
 	radio_key_ok "$F.part" || { rm -f "$F.part"; die "bad-key: one line of 8 to 63 printable ASCII characters (no accents)"; }
 	mv "$F.part" "$F"
-	chmod -R go-rwx "$HERE/secrets"
+	chmod -R go-rwx "$HERE/secrets" 2>/dev/null || true
 	echo "secrets/$K.key"
 }
 
@@ -1521,7 +1526,13 @@ fi
 [ -s "$BUILD/.built" ] || die "No image was built."
 # This version's checksums, for the kit and for anyone who checks an image: SHA256SUMS in its folder
 ( cd "$OUT/$VERSION" && shopt -s nullglob && IMGS=(*.bin *.img.gz) && sha256sum -- "${IMGS[@]}" > SHA256SUMS )
-ln -sfn "$VERSION" "$OUT/latest"
+# build/images/latest: a link to the newest version's folder, and latest.txt names it. Where a link
+# can't be followed (a Windows folder shared with the builder's container: SPARROWS_LATEST=copy), a copy
+if [ -d "$OUT/latest" ] && [ ! -L "$OUT/latest" ]; then rm -rf "$OUT/latest"; fi
+if [ "${SPARROWS_LATEST:-link}" = copy ] || ! ln -sfn "$VERSION" "$OUT/latest" 2>/dev/null; then
+	rm -rf "$OUT/latest" && cp -R "$OUT/$VERSION" "$OUT/latest"
+fi
+echo "$VERSION" > "$OUT/latest.txt"
 echo "Built now, version $VERSION, in $OUT/$VERSION (also $OUT/latest):"
 ( cd "$OUT/$VERSION" && while read -r I; do sha256sum -- "$I"; done < "$BUILD/.built" )
 
