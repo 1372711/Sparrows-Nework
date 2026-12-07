@@ -753,8 +753,14 @@ cd sparrows/sparrows-openwrt
 ss -ltn | grep ':8471 '            # 127.0.0.1:8471, never 0.0.0.0:8471 or *:8471
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8471/api/state   # 403: refused without the key
 
+# Verify a key the page made: it asks for its passphrase, then prints its public half
+ssh-keygen -y -f ~/.ssh/id_ed25519   # or ~/.ssh/sparrows_ed25519, as the page said
+cat keys/approvers.txt               # the approvers: one key per line, then # and your note
+ls ~/.sparrows-approver/             # identity (this laptop's approver key: back it up offline), identity.pub
+
 # Undo: "Close the builder" in the page, or Ctrl+C in its terminal. Nothing stays running,
-# nothing is installed: the page is three files in builder/
+# nothing is installed: the page is three files in builder/. A key it made, before any image carries it:
+#   rm ~/.ssh/<name> ~/.ssh/<name>.pub keys/admin-<n>.pub   (the page said which; keys/*.pub hold the copies)
 ### builder-container
 # Windows: in the sparrows-openwrt folder, double-click build-windows.cmd
 # Mac: in the sparrows-openwrt folder, double-click build-mac.command
