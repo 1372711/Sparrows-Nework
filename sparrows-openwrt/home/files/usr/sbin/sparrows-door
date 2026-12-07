@@ -223,13 +223,23 @@ class Door:
             key = self.boot.decrypt(msg.get("key") or b"")
             if not key:
                 return umsgpack.packb({"ok": False, "error": "key not sealed for this boot"})
-            r = home("open-key", stdin=key)
-            if r.returncode != 0:
-                log("approver %s said yes, but the key didn't open /home: %s" % (who, r.stdout.decode().strip()))
-                return umsgpack.packb({"ok": False, "error": "the key didn't open /home"})
-            log("approver %s said yes: /home is open" % who)
-            self.later(self.done.set)
-            return umsgpack.packb({"ok": True, "state": "open"})
+            # Check the key first (quick), answer, and open /home after: opening also starts the message
+            # store and the page node, which on a Pi Zero took long enough that the answer never reached
+            # the approver ("NOT DONE, no answer", seen 2026-12-07, while /home did open)
+            dev = luks_dev()
+            t = subprocess.run(["cryptsetup", "open", "--test-passphrase", "--key-file=-", dev or "-"],
+                               input=key, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if not dev or t.returncode != 0:
+                log("approver %s said yes, but the key doesn't open /home" % who)
+                return umsgpack.packb({"ok": False, "error": "the key doesn't open /home"})
+            log("approver %s said yes: /home opens" % who)
+
+            def open_home():
+                r = home("open-key", stdin=key)
+                log("/home is open" if r.returncode == 0 else "/home did not open: %s" % r.stdout.decode().strip())
+                self.done.set()
+            self.later(open_home, delay=2)
+            return umsgpack.packb({"ok": True, "state": "opening"})
         if action == "erase":
             if msg.get("unit") != self.unit:
                 return umsgpack.packb({"ok": False, "error": "erase: unit name doesn't match"})
