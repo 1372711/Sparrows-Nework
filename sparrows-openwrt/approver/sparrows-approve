@@ -18,6 +18,7 @@
 # the device locked. Whoever holds it and a stolen card opens that card. This tool never announces:
 # it links to a unit's door only when it answers, and proves who it is to that door alone.
 # Status: tested 2026-11-28 with the Pi 4 nest (accept opened /home after an update and a reboot).
+# 2026-12-05: one watch answered a tree (2 hops away) and the nest in turn; accept opened both.
 import os, queue, sys, threading, time
 
 import RNS
