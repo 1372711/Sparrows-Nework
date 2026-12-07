@@ -4,7 +4,8 @@
 # (the version the units run, see sparrows-openwrt/tree/role.conf), and a Reticulum that reaches the
 # village: the Sparrows Wi-Fi with Reticulum's default config is enough.
 #
-#   sparrows-approve id                 make your approver identity (once), print its public key:
+#   sparrows-approve id                 make your approver identity (once), print its public key
+#                                       (also kept in ~/.sparrows-approver/identity.pub):
 #                                       give it to the admin, for keys/approvers.txt
 #   sparrows-approve add <door> [note]  trust a unit's door (the admin gives you its address:
 #                                       sparrows-door id on the unit). The note stays on your device
@@ -178,8 +179,12 @@ def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "id":
         ident = identity()
+        pub = ident.get_public_key().hex()
+        # The public key next to the identity, so the builder page can show it without Reticulum
+        with open(IDENTITY + ".pub", "w") as f:
+            f.write(pub + "\n")
         print("Your approver public key (for the admin's keys/approvers.txt):")
-        print(ident.get_public_key().hex())
+        print(pub)
     elif cmd == "add" and len(sys.argv) > 2:
         d = doors()
         d[door_hex(sys.argv[2])] = " ".join(sys.argv[3:])

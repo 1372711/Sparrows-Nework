@@ -195,6 +195,17 @@ can() (
 	echo "$CAN2|$CAN5"
 )
 
+# What devices/<profile>/device.conf says of a device: NAME|TARGET|OpenWrt profile|CAN2|CAN5. Without
+# that folder, a profile of OpenWrt used as it is: no name, any target, its own profile, every use
+device_info() (
+	DEVICE_NAME='' DEVICE_TARGET='' IB_PROFILE=$1 CAN2='feeder flyway join' CAN5='feeder flyway join'
+	if [ -f "$HERE/devices/$1/device.conf" ]; then
+		# shellcheck source=/dev/null
+		. "$HERE/devices/$1/device.conf"
+	fi
+	echo "$DEVICE_NAME|$DEVICE_TARGET|$IB_PROFILE|$CAN2|$CAN5"
+)
+
 # The uses of a device line, as PORTS|USE2|USE5|RETICULUM|NEST (e.g. wire|flyway feeder|feeder|0|0),
 # or why it can't be built (and returns 1). A role's preset is lenient (a band set to - is simply
 # off); a manual uses= line is strict (it says exactly what it wants).
@@ -321,6 +332,8 @@ bad_line() {
 	[ -n "$P" ] || { echo "no profile"; return; }
 	# A profile is also a folder name in devices/: letters, digits and _ . , - only, never ..
 	[[ "$P" =~ ^[A-Za-z0-9_][A-Za-z0-9_.,-]*$ ]] || { echo "profile '$P' is not an OpenWrt profile name"; return; }
+	X=$(device_info "$P"); X=${X#*|}; X=${X%%|*}
+	[ -z "$X" ] || [ "$X" = "$T" ] || { echo "target '$T': this device is $X (devices/$P/device.conf)"; return; }
 	for X in "$X2" "$X5"; do
 		[[ "$X" =~ ^(-|[0-9]|[12][0-9]|30)$ ]] || { echo "radio power '$X' is not - or 0 to 30 dBm"; return; }
 	done
@@ -764,53 +777,145 @@ device_list() {
 	echo "$L"
 }
 
-# The devices of that list whose name or profile holds every word given, as target<TAB>profile<TAB>name
+# The devices Sparrows already knows: each folder of devices/ (the name and target its device.conf
+# gives), then each other profile of profiles.txt. As profile <tab> target <tab> name <tab> the OpenWrt
+# profile its image comes from (a name or a target may be empty)
+known_devices() {
+	local D P T N I
+	for D in "$HERE"/devices/*/device.conf; do
+		[ -f "$D" ] || continue
+		P=${D%/device.conf}; P=${P##*/}
+		IFS='|' read -r N T I _ <<<"$(device_info "$P")"
+		printf '%s\t%s\t%s\t%s\n' "$P" "$T" "$N" "$I"
+	done
+	profiles | awk '{ print $3 "\t" $2 "\t\t" $3 }'
+}
+
+# The devices whose name or profile matches the words: those Sparrows knows (known_devices), then
+# those of OpenWrt's list (LIST, the file device_list gives; empty without it). A word matches at the
+# start of a word ("4" finds 4B, not the 4 in "64bit"); the words run together match too ("zero 2 w"
+# finds Zero2W). OpenWrt's "3A+/3B/Zero2W" is a list of models: each is matched on its own. Prints
+#   known <tab> target <tab> profile <tab> name
+#   openwrt <tab> target <tab> profile <tab> name <tab> the known device on the same OpenWrt image, or -
+#   nolist    (when OpenWrt's list was not there)
 find_devices() {
-	python3 -I -c '
+	known_devices | python3 -I -c '
 import json, re, sys
-data = json.load(open(sys.argv[1]))
-profiles = data.get("profiles", [])
-if isinstance(profiles, dict):
-    profiles = [dict(v, id=k) for k, v in profiles.items()]
-words = sys.argv[2].lower().split()
-out = set()
-for p in profiles:
-    names = []
+lst, query = sys.argv[1], sys.argv[2]
+words = query.lower().split()
+def squash(h):
+    # the letters and digits of h, and where each word of h starts among them
+    out, starts, prev = [], set(), False
+    for ch in h.lower():
+        if ch.isalnum():
+            if not prev:
+                starts.add(len(out))
+            out.append(ch)
+            prev = True
+        else:
+            prev = False
+    return "".join(out), starts
+together = "".join(re.sub(r"[^a-z0-9]", "", w) for w in words)
+def match(hays):
+    for h in hays:
+        low = h.lower()
+        if words and all(re.search(r"(?<![a-z0-9])" + re.escape(w), low) for w in words):
+            return True
+        if len(together) >= 3:
+            sq, starts = squash(h)
+            i = sq.find(together)
+            while i >= 0:
+                if i in starts:
+                    return True
+                i = sq.find(together, i + 1)
+    return False
+def titles(p):
+    # each title of a profile: its name, and what matches it (the name, and each model of a
+    # "3A+/3B/..." list on its own)
+    out = []
     for t in p.get("titles", []):
-        names.append(t.get("title") or " ".join(x for x in (t.get("vendor"), t.get("model"), t.get("variant")) if x))
-    hay = (p.get("id", "") + " " + " ".join(names)).lower()
-    # each word at the start of a word: "4" finds 4B, not the 4 in "64bit"
-    if all(re.search(r"(?<![a-z0-9])" + re.escape(w), hay) for w in words):
-        for n in names or [p.get("id", "")]:
-            out.add((p.get("target", "?"), p.get("id", "?"), n))
-for t, i, n in sorted(out, key=lambda x: x[2].lower()):
-    print(t, i, n, sep="\t")
+        v, m, x = (t.get(k) or "" for k in ("vendor", "model", "variant"))
+        full = t.get("title") or " ".join(s for s in (v, m, x) if s)
+        hays = [full]
+        if "/" in m:
+            hays += [" ".join(s for s in (v, part, x) if s) for part in m.split("/") if part]
+        out.append((full, hays))
+    return out
+ow = {}
+if lst:
+    data = json.load(open(lst))
+    profs = data.get("profiles", [])
+    if isinstance(profs, dict):
+        profs = [dict(v, id=k) for k, v in profs.items()]
+    for p in profs:
+        ow.setdefault(p.get("id", ""), []).append(p)
+known, order = {}, []
+for row in sys.stdin.read().splitlines():
+    f = (row.split("\t") + ["", "", "", ""])[:4]
+    k = known.get(f[0])
+    if k is None:
+        known[f[0]] = {"profile": f[0], "target": f[1], "name": f[2], "ib": f[3] or f[0]}
+        order.append(f[0])
+    else:
+        k["target"] = k["target"] or f[1]
+        k["name"] = k["name"] or f[2]
+out_known, out_ow = [], []
+for pid in order:
+    k = known[pid]
+    hays = [pid, k["name"]]
+    if k["ib"] == pid:                      # an OpenWrt profile used as it is: its OpenWrt names too
+        for p in ow.get(pid, []):
+            tl = titles(p)
+            for full, h in tl:
+                hays += h
+            k["name"] = k["name"] or " / ".join(full for full, h in tl)
+            k["target"] = k["target"] or p.get("target", "")
+    if match([x for x in hays if x]):
+        out_known.append((k["target"] or "?", pid, k["name"] or pid))
+for pid, plist in ow.items():
+    if pid in known:
+        continue
+    see = " / ".join(sorted(known[q]["name"] or q for q in order if known[q]["ib"] == pid and q != pid)) or "-"
+    for p in plist:
+        for full, h in titles(p) or [(pid, [])]:
+            if match([pid] + h):
+                out_ow.append((p.get("target", "?"), pid, full, see))
+for t, i, n in sorted(set(out_known), key=lambda x: x[2].lower()):
+    print("known", t, i, n, sep="\t")
+for t, i, n, see in sorted(set(out_ow), key=lambda x: x[2].lower()):
+    print("openwrt", t, i, n, see, sep="\t")
+if not lst:
+    print("nolist")
 ' "$1" "$2"
 }
 
 # Find a device in OpenWrt's list (or, without it, in the Image Builder of a target), then add it to
 # profiles.txt
 add_device() {
-	local TARGET WORD FOUND N PROFILE R RS TX2 TX5 UIOK LINE WHY NEW='' SPEC='' MAP i LIST T P D
+	local TARGET WORD FOUND N PROFILE R RS TX2 TX5 UIOK LINE WHY NEW='' SPEC='' MAP i LIST T P D K SEE
 	echo
-	WORD=$(ask "Part of the model name, e.g. cpe510, eap225, raspberry pi 4 (several words: all must match): ")
+	WORD=$(ask "Part of the model name, e.g. cpe510, eap225, pi zero 2 w (several words: all must match): ")
 	[ -n "$WORD" ] || { echo "Nothing added."; return; }
-	if LIST=$(device_list); then
-		mapfile -t FOUND < <(find_devices "$LIST" "$WORD")
+	LIST=$(device_list) || LIST=''
+	mapfile -t FOUND < <(find_devices "$LIST" "$WORD" | grep -v '^nolist$' || true)
+	if [ "${#FOUND[@]}" -gt 0 ] || [ -n "$LIST" ]; then
 		[ "${#FOUND[@]}" -gt 0 ] || { echo "No device matching '$WORD' in OpenWrt $VER."; return; }
 		if [ "${#FOUND[@]}" -gt 40 ]; then
 			echo "${#FOUND[@]} devices match '$WORD': add a word (a model, a version) to narrow it down."; return
 		fi
+		[ -n "$LIST" ] || echo "OpenWrt's list could not be fetched (no Internet?): only the devices Sparrows knows."
 		for i in "${!FOUND[@]}"; do
-			IFS=$'\t' read -r T P D <<<"${FOUND[$i]}"
-			printf '  %2d) %-42s %-16s %s\n' $((i + 1)) "$D" "$T" "$P"
+			IFS=$'\t' read -r K T P D SEE <<<"${FOUND[$i]}"
+			[ "$K" = known ] && K='Sparrows' || K=''
+			printf '  %2d) %-42s %-16s %-22s %s\n' $((i + 1)) "$D" "$T" "$P" "$K"
+			[ "${SEE:--}" = - ] || printf '      for the %s: the line with that name\n' "$SEE"
 		done
 		N=$(ask "Which one? ")
 		[[ "$N" =~ ^[0-9]+$ && "$N" -ge 1 && "$N" -le "${#FOUND[@]}" ]] || { echo "Nothing added."; return; }
-		IFS=$'\t' read -r TARGET PROFILE D <<<"${FOUND[$((N - 1))]}"
+		IFS=$'\t' read -r _ TARGET PROFILE D _ <<<"${FOUND[$((N - 1))]}"
 		get_ib "$TARGET" || return 0
-		ib_has_profile "$TARGET" "$PROFILE" || \
-			{ echo "$PROFILE is in OpenWrt's list but not in the $TARGET Image Builder ($VER). Nothing added."; return; }
+		ib_has_profile "$TARGET" "$(ib_profile "$PROFILE")" || \
+			{ echo "$PROFILE is not in the $TARGET Image Builder ($VER). Nothing added."; return; }
 	else
 		# No list (no Internet, or a release without one): the old way, by target
 		echo "OpenWrt's device list could not be fetched. The target is on the device's page of the OpenWrt"
@@ -870,6 +975,9 @@ add_device() {
 # Is this role (or manual name) on this profile already a line of profiles.txt?
 in_profiles() { profiles | awk -v r="$1" -v p="$2" '$1 == r && $3 == p { f = 1 } END { exit !f }'; }
 
+# The OpenWrt profile a device's image comes from: its own, or IB_PROFILE in devices/<it>/device.conf
+ib_profile() { local I; IFS='|' read -r _ _ I _ <<<"$(device_info "$1")"; echo "$I"; }
+
 # Does the target's Image Builder (fetched and checked once, kept) know this profile?
 ib_has_profile() { ( cd "$BUILD/$(ib_name "$1")" && make info 2>/dev/null | grep -q -F -x -- "$2:" ); }
 
@@ -877,7 +985,7 @@ ib_has_profile() { ( cd "$BUILD/$(ib_name "$1")" && make info 2>/dev/null | grep
 profile_line() {
 	local LINE
 	LINE=$(printf '%-9s %-15s %-26s %-4s %-4s %-3s %s' "$@")
-	echo "${LINE% }"
+	echo "${LINE%"${LINE##*[![:space:]]}"}"
 }
 
 # Lines added at the end of profiles.txt, under a comment that says when, how, and "not yet tested"
@@ -896,7 +1004,7 @@ add_line() {
 	[ -z "$WHY" ] || die "Not added: $WHY."
 	if in_profiles "$R" "$PROFILE"; then echo "$R $PROFILE is already in profiles.txt: left as it is."; return 0; fi
 	get_ib "$TARGET" || die "Not added: no OpenWrt $VER Image Builder for $TARGET."
-	ib_has_profile "$TARGET" "$PROFILE" || die "Not added: the $TARGET Image Builder ($VER) has no profile $PROFILE."
+	ib_has_profile "$TARGET" "$(ib_profile "$PROFILE")" || die "Not added: the $TARGET Image Builder ($VER) has no profile $(ib_profile "$PROFILE")."
 	MAP=$(uses_of "$R" "$PROFILE" "$TX2" "$TX5" "$SPEC")
 	echo "$R on $PROFILE:"
 	uses_long "$MAP"
@@ -1212,12 +1320,16 @@ open_page() {
 
 # ./build.sh find <words>: OpenWrt's devices whose name or profile holds every word
 find_cli() {
-	local LIST FOUND T P D
+	local LIST FOUND K T P D SEE
 	[ -n "${1:-}" ] || die "Usage: ./build.sh find <part of the model name>, e.g. ./build.sh find eap225"
-	LIST=$(device_list) || die "OpenWrt's device list could not be fetched: this needs Internet (not the Sparrows Wi-Fi)."
-	FOUND=$(find_devices "$LIST" "$1")
+	LIST=$(device_list) || { LIST=''; echo "OpenWrt's device list could not be fetched (it needs Internet, not the Sparrows Wi-Fi): only the devices Sparrows knows."; }
+	FOUND=$(find_devices "$LIST" "$1" | grep -v '^nolist$' || true)
 	[ -n "$FOUND" ] || { echo "No device matching '$1' in OpenWrt $VER."; return 0; }
-	while IFS=$'\t' read -r T P D; do printf '%-44s %-18s %s\n' "$D" "$T" "$P"; done <<<"$FOUND"
+	while IFS=$'\t' read -r K T P D SEE; do
+		[ "$K" = known ] && K='(known to Sparrows)' || K=''
+		printf '%-44s %-18s %-24s %s\n' "$D" "$T" "$P" "$K"
+		[ "${SEE:--}" = - ] || printf '    for the %s: use the line with that name\n' "$SEE"
+	done <<<"$FOUND"
 	echo "Then: ./build.sh add <role> <target> <profile> <tx2> <tx5> <ui|->   (roles: $ROLES)"
 }
 
@@ -1229,9 +1341,11 @@ api() {
 	case "$CMD" in
 		state)         api_state ;;
 		check)         api_check "$@" ;;
-		find)          LIST=$(device_list) || die "no-list: OpenWrt's device list could not be fetched (no Internet?)"
+		find)          LIST=$(device_list) || LIST=''
 		               find_devices "$LIST" "$*" ;;
+		roles)         api_roles "$@" ;;
 		add)           ADDED_FROM="from the builder page" add_line "$@" ;;
+		set-power)     api_set_power "$@" ;;
 		set-country)   C=$(printf '%s' "${1:-}" | tr '[:lower:]' '[:upper:]')
 		               [[ "$C" =~ ^[A-Z]{2}$ ]] || die "country: not two letters (ISO 3166)"
 		               # local.conf keeps its other lines
@@ -1239,8 +1353,13 @@ api() {
 		               mv "$HERE/local.conf.part" "$HERE/local.conf"
 		               echo "$C" ;;
 		set-key)       api_set_key "$@" ;;
-		set-approvers) api_set_approvers ;;
+		approvers)     api_approvers ;;
+		add-approver)  api_add_approver ;;
+		remove-approver) approvers_remove "$(printf '%s' "${1:-}" | tr 'A-F' 'a-f')"; echo ok ;;
+		no-approvers)  api_no_approvers ;;
+		make-approver) api_make_approver "$@" ;;
 		add-admin-key) api_add_admin_key ;;
+		make-ssh-key)  api_make_ssh_key ;;
 		sd-images)     sd_images ;;
 		sd-disks)      sd_disks ;;
 		sd-look)       api_sd_look "$@" ;;
@@ -1273,6 +1392,13 @@ api_state() {
 		command -v "$C" >/dev/null || MISSING="$MISSING $C"
 	done
 	printf 'missing\t%s\n' "${MISSING# }"
+	# The names of the devices Sparrows knows, for the page (devices/*/device.conf)
+	for F in "$HERE"/devices/*/device.conf; do
+		[ -f "$F" ] || continue
+		K=${F%/device.conf}; K=${K##*/}
+		IFS='|' read -r V _ <<<"$(device_info "$K")"
+		[ -z "$V" ] || printf 'devname\t%s\t%s\n' "$K" "$V"
+	done
 	if git -C "$HERE" rev-parse >/dev/null 2>&1; then
 		printf 'gituser\t%s\t%s\n' "$(git -C "$HERE" config user.name || true)" "$(git -C "$HERE" config user.email || true)"
 	fi
@@ -1335,27 +1461,6 @@ api_set_key() {
 	echo "secrets/$K.key"
 }
 
-# The approvers' public keys, one per line on stdin (none = /home opens by hand only). The whole list is
-# refused if one line is not a key, and above all if it is a Sideband identity backup: a PRIVATE key
-api_set_approvers() {
-	local L N=0 F="$HERE/keys/approvers.txt"
-	mkdir -p "$HERE/keys"
-	( umask 077; : > "$F.part" )
-	while IFS= read -r L || [ -n "$L" ]; do
-		L=${L//[[:space:]]/}
-		[ -n "$L" ] || continue
-		if [[ "$L" =~ ^[0-9a-fA-F]{128}$ ]]; then
-			echo "$L" >> "$F.part"; N=$((N + 1))
-		elif [[ "$L" =~ ^[A-Z2-7]{100,}=*$ ]]; then
-			rm -f "$F.part"; die "private-key: a Sideband identity backup, a PRIVATE key. Nothing kept: make a new identity in Sideband if it went anywhere"
-		else
-			rm -f "$F.part"; die "not-a-key: '${L:0:20}...' is not 128 hex characters (sparrows-approve id). Nothing kept"
-		fi
-	done
-	mv "$F.part" "$F"
-	echo "$N"
-}
-
 # An admin's SSH public key, on stdin: kept as type and key only, since the comment at the end of a
 # .pub file (often user@laptop) would name the admin. A private key is refused
 api_add_admin_key() {
@@ -1370,6 +1475,239 @@ api_add_admin_key() {
 	[ ! -e "$HERE/keys/admin.pub" ] || { N=2; while [ -e "$HERE/keys/admin-$N.pub" ]; do N=$((N + 1)); done; N="-$N"; }
 	printf '%s %s\n' "$T" "$K" > "$HERE/keys/admin$N.pub"
 	echo "keys/admin$N.pub"
+}
+
+# A new SSH key for the admin, made here. Its passphrase comes on stdin (the page asks it twice), never
+# on a command line: ssh-keygen, with no terminal (setsid), reads it there. ~/.ssh/id_ed25519 when there
+# is none yet (ssh then uses it by itself), else ~/.ssh/sparrows_ed25519 (then -2, -3...): an existing
+# key is never overwritten. Its public half goes into keys/ at once. Prints "made <tab> path", then
+# "added <tab> keys/admin...pub" (or "added <tab> already")
+api_make_ssh_key() {
+	local PW D F N=1 TMP
+	[ "${SPARROWS_CONTAINER:-}" != 1 ] || die "container: in the builder's container the key would be lost: make it on your computer"
+	command -v ssh-keygen >/dev/null || die "no-ssh-keygen: ssh-keygen is missing (sudo apt install openssh-client)"
+	command -v setsid >/dev/null || die "no-setsid: setsid is missing (util-linux)"
+	IFS= read -r PW || true
+	[ "${#PW}" -ge 10 ] && [ "${#PW}" -le 512 ] || die "passphrase: at least 10 characters"
+	case "$PW" in *[[:cntrl:]]*) die "passphrase: one line of text" ;; esac
+	D="$HOME/.ssh"
+	mkdir -p "$D" && chmod 700 "$D"
+	F="$D/id_ed25519"
+	while [ -e "$F" ] || [ -e "$F.pub" ]; do
+		F="$D/sparrows_ed25519"; [ "$N" = 1 ] || F="$F-$N"; N=$((N + 1))
+	done
+	# Made aside, then linked in place: ln refuses to replace a key that appeared meanwhile
+	TMP=$(mktemp -d "$D/.sparrows-new.XXXXXX")
+	printf '%s\n%s\n' "$PW" "$PW" | env -u DISPLAY -u WAYLAND_DISPLAY -u SSH_ASKPASS SSH_ASKPASS_REQUIRE=never \
+		setsid -w ssh-keygen -q -t ed25519 -C sparrows-admin -f "$TMP/key" >/dev/null 2>&1 || true
+	# A key that opens without a passphrase is never kept (ssh-keygen gives one when it reads nothing)
+	if [ ! -s "$TMP/key" ] || [ ! -s "$TMP/key.pub" ] || ssh-keygen -y -P '' -f "$TMP/key" >/dev/null 2>&1; then
+		rm -rf "$TMP"; die "keygen: ssh-keygen did not make a key with this passphrase. Nothing kept"
+	fi
+	if ! ln "$TMP/key" "$F" 2>/dev/null || ! ln "$TMP/key.pub" "$F.pub" 2>/dev/null; then
+		rm -f "$F"; rm -rf "$TMP"; die "keygen: $F appeared meanwhile: try again"
+	fi
+	rm -rf "$TMP"
+	printf 'made\t%s\n' "$F"
+	printf 'added\t%s\n' "$(api_add_admin_key < "$F.pub")"
+}
+
+# The page's "what will it do?": each role on this device, with the powers it gets, or why it can't.
+# The powers: those of its line in profiles.txt, else those of another line for this device, else 17
+# and 23 dBm (the EU values of profiles.txt), a band device.conf gives no use set to -. A band the
+# device can't use for this role is switched off, when the role still does its job without it.
+#   device <tab> tx2 <tab> tx5 <tab> ui           (what a new line for this device gets)
+#   role <tab> R <tab> ok <tab> tx2 <tab> tx5 <tab> MAP <tab> needs <tab> lock <tab> its line number, or -
+#   role <tab> R <tab> bad <tab> code <tab> why
+# code: need-<role> when this device's radios can't do that role (or that part of R), target, other
+api_roles() {
+	local T=${1:-} P=${2:-} R D2=17 D5=23 X2 X5 U UIOK=- L N WHY FIRST MAP C2 C5 NEED LOCK U2 U5 RNS i
+	local CODE PART CANT=
+	[[ "$T" =~ ^[a-z0-9_-]+/[a-z0-9_-]+$ ]] || die "target: not name/subtarget"
+	[[ "$P" =~ ^[A-Za-z0-9_][A-Za-z0-9_.,-]*$ ]] || die "profile: not a profile name"
+	IFS='|' read -r _ _ _ C2 C5 <<<"$(device_info "$P")"
+	[ -n "$C2" ] || D2=-
+	[ -n "$C5" ] || D5=-
+	L=$(profiles | awk -v p="$P" '$3 == p { print $4, $5, ($6 == "" ? "-" : $6); exit }')
+	[ -z "$L" ] || read -r D2 D5 UIOK <<<"$L"
+	printf 'device\t%s\t%s\t%s\n' "$D2" "$D5" "$UIOK"
+	for R in perch feeder hedge tree nest tree+feeder nest+feeder; do
+		L=$(profiles | awk -v r="$R" -v p="$P" '$1 == r && $3 == p && NF < 7 { print NR, $4, $5, ($6 == "" ? "-" : $6); exit }')
+		if [ -n "$L" ]; then read -r N X2 X5 U <<<"$L"; else N=- X2=$D2 X5=$D5 U=$UIOK; fi
+		WHY=$(bad_line "$R" "$T" "$P" "$X2" "$X5" "$U"); FIRST=$WHY
+		for i in 1 2; do
+			{ [ -n "$WHY" ] && [ "$N" = - ]; } || break
+			case "$WHY" in
+				*"5 GHz radio can't"*)   X5=- ;;
+				*"2.4 GHz radio can't"*) X2=- ;;
+				*) break ;;
+			esac
+			WHY=$(bad_line "$R" "$T" "$P" "$X2" "$X5" "$U")
+		done
+		if [ -z "$WHY" ]; then
+			MAP=$(uses_of "$R" "$P" "$X2" "$X5")
+			role_kept "$R" "$MAP" || WHY=${FIRST:-"this device can't do what a $R does"}
+		fi
+		if [ -n "$WHY" ]; then
+			# Why, in the page's words: the first part of R this device can't take (perch, feeder...)
+			CODE=other
+			case "$WHY" in
+				"target '"*) CODE=target ;;
+				*"radio can't"*|*"would do nothing"*|*"can't do what"*)
+					CODE="need-${R%%+*}"
+					for PART in ${R//+/ }; do if has "$CANT" "$PART"; then CODE="need-$PART"; break; fi; done ;;
+			esac
+			[ "$R" != "${R%+*}" ] || CANT="$CANT $R"
+			printf 'role\t%s\tbad\t%s\t%s\n' "$R" "$CODE" "$WHY"
+			continue
+		fi
+		IFS='|' read -r _ U2 U5 RNS _ <<<"$MAP"
+		NEED=''
+		if has "$U5" flyway; then NEED="$NEED flyway"; fi
+		if has "$U2" flyway; then NEED="$NEED hedge"; fi
+		NEED=${NEED# }
+		LOCK=0
+		if [ "$RNS" = 1 ] && grep -q '^HOME_START_MB=' "$HERE/devices/$P/device.conf" 2>/dev/null; then LOCK=1; fi
+		printf 'role\t%s\tok\t%s\t%s\t%s\t%s\t%s\t%s\n' "$R" "$X2" "$X5" "$MAP" "${NEED:--}" "$LOCK" "$N"
+	done
+}
+
+# Does a unit still do what its role is for? perch: its 5 GHz flyway; hedge: its 2.4 GHz flyway;
+# feeder: an open Wi-Fi; tree: Reticulum; nest: the nest's services
+role_kept() {
+	local PART U2 U5 RNS NEST
+	IFS='|' read -r _ U2 U5 RNS NEST <<<"$2"
+	for PART in ${1//+/ }; do
+		case "$PART" in
+			perch)  has "$U5" flyway || return 1 ;;
+			hedge)  has "$U2" flyway || return 1 ;;
+			feeder) has "$U2 $U5" feeder || return 1 ;;
+			tree)   [ "$RNS" = 1 ] || return 1 ;;
+			nest)   [ "$NEST" = 1 ] || return 1 ;;
+		esac
+	done
+}
+
+# The radio power of a line of profiles.txt (role and profile), checked as the build checks it. The
+# rest of the file is kept as it is, comments included. Power is the village's choice: its country's
+# limit minus the antenna's gain
+api_set_power() {
+	local R=${1:-} P=${2:-} X2=${3:-} X5=${4:-} L T U S WHY LN BODY C COLS DONE=0 OUTF="$HERE/profiles.txt.part"
+	L=$(profiles | awk -v r="$R" -v p="$P" '$1 == r && $3 == p { print; exit }')
+	[ -n "$L" ] || die "no-line: $R on $P is not in profiles.txt"
+	read -r _ T _ _ _ U S _ <<<"$L"
+	WHY=$(bad_line "$R" "$T" "$P" "$X2" "$X5" "${U:--}" "${S:-}")
+	[ -z "$WHY" ] || die "bad-line: $WHY"
+	: > "$OUTF"
+	while IFS= read -r LN || [ -n "$LN" ]; do
+		BODY=${LN%%#*} C=''
+		[ "$BODY" = "$LN" ] || C="#${LN#*#}"
+		read -r -a COLS <<<"$BODY" || true
+		if [ "$DONE" = 0 ] && [ "${#COLS[@]}" -ge 5 ] && [ "${COLS[0]}" = "$R" ] && [ "${COLS[2]}" = "$P" ]; then
+			COLS[3]=$X2 COLS[4]=$X5
+			LN="$(profile_line "${COLS[@]}")${C:+ $C}"
+			DONE=1
+		fi
+		printf '%s\n' "$LN" >> "$OUTF"
+	done < "$HERE/profiles.txt"
+	mv "$OUTF" "$HERE/profiles.txt"
+	echo "$X2 $X5"
+}
+
+# ---- approvers: keys/approvers.txt, one key per line, then # and a note that stays on this computer
+
+APPROVER_ID="$HOME/.sparrows-approver/identity"
+
+# Can this computer be an approver? The approver's tool needs Reticulum (RNS) for python3. Asked from /,
+# so that no RNS.py in the current folder answers in its place
+approver_tool() ( cd / && python3 -E -c 'import RNS' >/dev/null 2>&1 )
+
+# This computer's approver key (the identity sparrows-approve keeps): the key, none, or unknown
+# (an identity, but no Reticulum here to read it)
+my_approver_key() {
+	local K=''
+	[ -f "$APPROVER_ID" ] || { echo none; return; }
+	if approver_tool; then K=$(python3 -E "$HERE/approver/sparrows-approve" id 2>/dev/null | tail -n 1 || true)
+	else K=$(tr -d '[:space:]' < "$APPROVER_ID.pub" 2>/dev/null || true); fi
+	if [[ "$K" =~ ^[0-9a-f]{128}$ ]]; then echo "$K"; else echo unknown; fi
+}
+
+# A key added to keys/approvers.txt once, with its note (lowercase hex)
+approvers_add() {
+	local F="$HERE/keys/approvers.txt"
+	mkdir -p "$HERE/keys"
+	[ -f "$F" ] || ( umask 077; : > "$F" )
+	if awk -v k="$1" '{ sub(/#.*/, "") } tolower($1) == k { f = 1 } END { exit !f }' "$F"; then return 0; fi
+	[ -z "$(tail -c 1 "$F")" ] || echo >> "$F"
+	if [ -n "${2:-}" ]; then printf '%s  # %s\n' "$1" "$2" >> "$F"; else printf '%s\n' "$1" >> "$F"; fi
+}
+
+# A key taken out of keys/approvers.txt (the other lines kept as they are)
+approvers_remove() {
+	local F="$HERE/keys/approvers.txt"
+	[ -f "$F" ] || return 0
+	( umask 077; awk -v k="$1" '{ l = $0; sub(/#.*/, "", l); n = split(l, a, " ") } n == 0 || tolower(a[1]) != k' "$F" > "$F.part" )
+	mv "$F.part" "$F"
+}
+
+# The approvers, for the page: the list's place, this computer's own key, whether this computer can be
+# one, and each line of the list with its note
+#   file <tab> path    mine <tab> key|none|unknown    tool <tab> ok|no-rns|container    rns <tab> version
+#   appr <tab> key <tab> note <tab> 1 when it is this computer's key <tab> ok|bad (not a key)
+api_approvers() {
+	local F="$HERE/keys/approvers.txt" M=none T V
+	printf 'file\t%s\n' "$F"
+	printf 'exists\t%s\n' "$([ -f "$F" ] && echo 1 || echo 0)"
+	if [ "${SPARROWS_CONTAINER:-}" = 1 ]; then T=container
+	elif approver_tool; then T=ok M=$(my_approver_key)
+	else T=no-rns M=$(my_approver_key); fi
+	V=$(grep -o 'rns-[0-9][0-9.]*-' "$HERE/tree/role.conf" 2>/dev/null | head -n 1 || true); V=${V#rns-}; V=${V%-}
+	printf 'mine\t%s\ntool\t%s\nrns\t%s\n' "$M" "$T" "$V"
+	[ -f "$F" ] || return 0
+	awk -v m="$M" '{ k = $0; n = ""; i = index(k, "#"); if (i) { n = substr(k, i + 1); k = substr(k, 1, i - 1) }
+		if (split(k, a, " ") == 0) next
+		gsub(/\t/, " ", n); gsub(/^ +| +$/, "", n); k = tolower(a[1])
+		print "appr\t" k "\t" n "\t" (k == m ? 1 : 0) "\t" (k ~ /^[0-9a-f]+$/ && length(k) == 128 ? "ok" : "bad") }' "$F"
+}
+
+# An approver's key on stdin, then a note on the next line. A Sideband identity backup, a PRIVATE key,
+# is refused and nothing is kept
+api_add_approver() {
+	local K='' N=''
+	IFS= read -r K || true
+	IFS= read -r N || true
+	K=${K//[[:space:]]/}
+	[[ ! "$K" =~ ^[A-Z2-7]{100,}=*$ ]] || die "private-key: a Sideband identity backup, a PRIVATE key. Nothing kept: make a new identity in Sideband if it went anywhere"
+	[[ "$K" =~ ^[0-9a-fA-F]{128}$ ]] || die "not-a-key: not 128 hex characters (sparrows-approve id). Nothing kept"
+	N=$(printf '%s' "$N" | tr -d '\000-\037\177'); N=${N:0:60}
+	approvers_add "$(printf '%s' "$K" | tr 'A-F' 'a-f')" "$N"
+	echo ok
+}
+
+# "No approvers": an empty list, so /home is opened by hand only (a list already there is kept)
+api_no_approvers() {
+	mkdir -p "$HERE/keys"
+	[ -f "$HERE/keys/approvers.txt" ] || ( umask 077; : > "$HERE/keys/approvers.txt" )
+	echo ok
+}
+
+# This computer as an approver: its identity made by sparrows-approve (once), its key added to the list.
+# With "new": a new identity. The old one is kept aside (identity.old-<date>) and its key leaves the
+# list: stations already running with it are opened by it only until they are updated
+api_make_approver() {
+	local OLD='' K
+	[ "${SPARROWS_CONTAINER:-}" != 1 ] || die "container: in the builder's container the identity would be lost: make it on your computer"
+	approver_tool || die "no-rns: Reticulum is not installed for python3 on this computer"
+	if [ "${1:-}" = new ] && [ -f "$APPROVER_ID" ]; then
+		OLD=$(my_approver_key)
+		mv "$APPROVER_ID" "$APPROVER_ID.old-$(date +%Y%m%d-%H%M%S)"
+		rm -f "$APPROVER_ID.pub"
+	fi
+	K=$(python3 -E "$HERE/approver/sparrows-approve" id 2>/dev/null | tail -n 1 || true)
+	[[ "$K" =~ ^[0-9a-f]{128}$ ]] || die "approver: sparrows-approve id gave no key"
+	[[ ! "$OLD" =~ ^[0-9a-f]{128}$ ]] || approvers_remove "$OLD"
+	approvers_add "$K" "this computer"
+	echo "$K"
 }
 
 # A card reader of sd_disks, or a refusal: the page can only ever name one of those

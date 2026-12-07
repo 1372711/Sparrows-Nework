@@ -45,6 +45,7 @@ main{max-width:48rem;margin:0 auto;padding:1.5rem 1rem 5rem}
 h1,h2{font-family:var(--display);font-weight:600;line-height:1.15;text-wrap:balance}
 h1{font-size:2.3rem;margin:.3rem 0 .6rem}
 h2{font-size:1.6rem;margin:3rem 0 .3rem;padding-top:1rem;border-top:2px solid var(--ink);display:flex;gap:.7rem;align-items:baseline}
+h2.sub{font-size:1.25rem;margin-top:1.6rem;border-top:1px solid var(--line)}
 h2 .num{font:600 .9rem/1 var(--body);color:var(--bg);background:var(--ink);border-radius:999px;padding:.35rem .6rem;transform:translateY(-.2rem)}
 h3{font:600 1.05rem/1.3 var(--body);margin:0 0 .3rem;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
 p{margin:.55rem 0}
@@ -155,12 +156,21 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-si
     <h3><span data-t="admin-h"></span> <span class="st" id="st-admin"></span></h3>
     <p data-th="admin-what"></p>
     <div id="admin-mine"></div>
-    <div id="admin-none" hidden>
-      <p data-t="admin-make"></p>
-      <div class="code"><code>ssh-keygen -t ed25519 -C "sparrows-admin"</code><button type="button" data-copy data-t="copy"></button></div>
-      <div class="actions"><button class="btn" type="button" data-act="refresh" data-t="check-again"></button></div>
+    <div class="note" id="admin-made" hidden></div>
+    <div class="actions"><button class="btn" type="button" id="admin-new-open" data-t="admin-new"></button></div>
+    <div class="ask" id="admin-new" hidden>
+      <h3 data-t="admin-new"></h3>
+      <p class="small" data-th="admin-new-what"></p>
+      <label class="field"><span data-t="pp1"></span><input type="password" id="pp1" autocomplete="new-password" maxlength="512"></label>
+      <label class="field"><span data-t="pp2"></span><input type="password" id="pp2" autocomplete="new-password" maxlength="512"></label>
+      <p class="small muted" data-t="pp-what"></p>
+      <div class="actions">
+        <button class="btn primary" type="button" id="admin-new-go" data-t="make-key"></button>
+        <button class="btn" type="button" id="admin-new-cancel" data-t="cancel"></button>
+      </div>
+      <p class="msg" id="admin-new-msg" aria-live="polite"></p>
     </div>
-    <p class="note" id="admin-none-c" data-t="admin-make-c" hidden></p>
+    <div class="ask" id="admin-new-c" hidden></div>
     <details>
       <summary data-t="admin-paste-h"></summary>
       <p class="small" data-t="admin-paste-what"></p>
@@ -194,12 +204,23 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-si
   <div class="card" id="c-appr">
     <h3><span data-t="appr-h"></span> <span class="st" id="st-appr"></span></h3>
     <p data-th="appr-what"></p>
-    <p data-th="appr-how"></p>
-    <textarea id="appr-text" spellcheck="false" data-tp="appr-ph"></textarea>
-    <div class="actions">
-      <button class="btn" type="button" id="appr-save" data-t="save"></button>
-      <button class="btn" type="button" id="appr-none" data-t="appr-none-btn"></button>
+    <div id="appr-list"></div>
+    <p class="small muted" id="appr-file" hidden><span data-t="appr-file"></span> <code></code></p>
+    <div class="actions" id="appr-none-row" hidden><button class="btn" type="button" id="appr-none" data-t="appr-none-btn"></button></div>
+    <div class="card">
+      <h3 data-t="appr-me-h"></h3>
+      <p class="small" data-th="appr-me-what"></p>
+      <div id="appr-me"></div>
     </div>
+    <details class="card" id="appr-other">
+      <summary data-t="appr-other-h"></summary>
+      <p class="small" data-th="appr-other-what"></p>
+      <textarea id="appr-key" spellcheck="false" data-tp="appr-key-ph" style="min-height:3.6rem"></textarea>
+      <label class="field"><span data-t="appr-note"></span>
+        <input type="text" id="appr-note" maxlength="60" autocomplete="off">
+        <span class="small muted" data-t="appr-note-what"></span></label>
+      <div class="actions"><button class="btn" type="button" id="appr-add" data-t="appr-add"></button></div>
+    </details>
     <p class="msg" id="appr-msg" aria-live="polite"></p>
     <p class="note danger small" data-th="appr-private"></p>
   </div>
@@ -222,53 +243,59 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-si
   <!-- ================================================================ 2. Choose -->
   <h2 id="s2"><span class="num">2</span><span data-t="s2"></span></h2>
   <p data-t="s2-intro"></p>
-  <details class="card">
-    <summary data-t="roles-h"></summary>
-    <dl class="ifs" id="roles-legend"></dl>
-    <p class="small muted" data-t="roles-more"></p>
-  </details>
-  <div class="chips" id="pick-chips"></div>
-  <div id="lines"></div>
 
-  <details class="card" id="add">
-    <summary data-t="add-h"></summary>
-    <p data-t="add-what"></p>
-    <div class="field">
-      <span data-t="add-search"></span>
-      <div class="actions">
-        <input type="text" id="add-words" data-tp="add-search-ph" autocomplete="off">
-        <button class="btn" type="button" id="add-find" data-t="search"></button>
-      </div>
-      <span class="small muted" data-t="add-net"></span>
+  <div class="card" id="dev">
+    <h3 data-t="dev-h"></h3>
+    <label class="field">
+      <span data-t="dev-search"></span>
+      <span class="actions">
+        <input type="text" id="dev-words" data-tp="dev-ph" autocomplete="off">
+        <button class="btn" type="button" id="dev-find" data-t="search"></button>
+      </span>
+      <span class="small muted" data-t="dev-net"></span>
+    </label>
+    <p class="msg" id="dev-msg" aria-live="polite"></p>
+    <div id="dev-found"></div>
+  </div>
+
+  <div class="card" id="job" hidden>
+    <h3><span data-t="job-h"></span> <span class="muted" id="job-dev"></span></h3>
+    <p class="note small" id="job-unknown" data-t="job-unknown" hidden></p>
+    <p class="msg" id="job-msg" aria-live="polite"></p>
+    <div id="job-roles"></div>
+    <details id="job-cant" hidden><summary></summary><ul class="small" id="job-cant-list"></ul></details>
+    <div id="add-manual" hidden>
+      <div class="field"><span data-t="add-name"></span>
+        <input type="text" id="m-name" class="mono" autocomplete="off" placeholder="garden">
+        <span class="small muted" data-t="add-name-warn"></span></div>
+      <div class="field"><span>Ethernet</span><select id="m-ports"></select></div>
+      <div class="field"><span data-t="b24"></span><select id="m-u2"></select></div>
+      <div class="field"><span>5 GHz</span><select id="m-u5"></select></div>
+      <div class="field"><span data-t="services"></span><select id="m-s"></select></div>
     </div>
-    <p class="msg" id="add-find-msg" aria-live="polite"></p>
-    <div id="add-found"></div>
-    <div id="add-form" hidden>
-      <div class="field"><span data-t="add-role"></span><div id="add-roles"></div></div>
-      <div id="add-manual" hidden>
-        <div class="field"><span data-t="add-name"></span>
-          <input type="text" id="m-name" class="mono" autocomplete="off" placeholder="garden">
-          <span class="small muted" data-t="add-name-warn"></span></div>
-        <div class="field"><span>Ethernet</span><select id="m-ports"></select></div>
-        <div class="field"><span data-t="b24"></span><select id="m-u2"></select></div>
-        <div class="field"><span>5 GHz</span><select id="m-u5"></select></div>
-        <div class="field"><span data-t="services"></span><select id="m-s"></select></div>
-      </div>
+    <div id="job-rest" hidden>
       <div class="field">
         <span data-t="add-power"></span>
         <span class="small" data-th="add-power-what"></span>
-        <div class="actions">
-          <label><span data-t="b24"></span> <input type="text" id="add-tx2" class="short mono" inputmode="numeric" value="17"></label>
-          <label>5 GHz <input type="text" id="add-tx5" class="short mono" inputmode="numeric" value="23"></label>
-        </div>
+        <span class="actions">
+          <label><span data-t="b24"></span> <input type="text" id="add-tx2" class="short mono" inputmode="numeric"></label>
+          <label>5 GHz <input type="text" id="add-tx5" class="short mono" inputmode="numeric"></label>
+        </span>
+        <span class="small muted" id="job-power-known" data-t="job-power-known" hidden></span>
       </div>
-      <label class="radio"><input type="checkbox" id="add-ui"><span><span data-t="add-ui"></span><span class="what" data-t="add-ui-what"></span></span></label>
+      <details id="job-more">
+        <summary data-t="job-more"></summary>
+        <label class="radio"><input type="checkbox" id="add-ui"><span><span data-t="add-ui"></span><span class="what" data-t="add-ui-what"></span></span></label>
+      </details>
       <div class="card" id="add-preview" aria-live="polite" hidden></div>
-      <div class="actions"><button class="btn primary" type="button" id="add-go" data-t="add-go" disabled></button></div>
-      <p class="small muted" data-t="add-go-what"></p>
+      <div class="actions"><button class="btn primary" type="button" id="add-go" data-t="basket-add" disabled></button></div>
+      <p class="small muted" id="add-go-what" data-t="add-go-what" hidden></p>
     </div>
     <div id="job-add"></div>
-  </details>
+  </div>
+
+  <h2 class="sub" id="basket-h"><span data-t="basket-h"></span></h2>
+  <div id="basket"></div>
 
   <!-- ================================================================ 3. Build -->
   <h2 id="s3"><span class="num">3</span><span data-t="s3"></span></h2>
@@ -382,21 +409,38 @@ var T = {
   "admin-found": ["Your keys on this computer:", "Vos clés sur cet ordinateur :", "Sus claves en este ordenador:"],
   "admin-use": ["Use this key", "Utiliser cette clé", "Usar esta clave"],
   "admin-added": ["in the images", "dans les images", "en las imágenes"],
-  "admin-make": ["You have no SSH key yet. Make one: open a terminal, type the line below and press Enter. Press Enter again to keep the usual place, then choose a passphrase (it protects the key if this computer is stolen). Then come back here.",
-                 "Vous n'avez pas encore de clé SSH. Créez-en une : ouvrez un terminal, tapez la ligne ci-dessous et appuyez sur Entrée. Appuyez encore sur Entrée pour garder l'emplacement habituel, puis choisissez une phrase de passe (elle protège la clé si cet ordinateur est volé). Puis revenez ici.",
-                 "Aún no tiene clave SSH. Cree una: abra un terminal, teclee la línea de abajo y pulse Intro. Pulse Intro otra vez para dejar el sitio habitual, y elija una frase de paso (protege la clave si le roban este ordenador). Después vuelva aquí."],
-  "admin-make-c": ["No SSH key was found when the builder started. Close the builder (the button at the bottom of this page), then double-click the launcher again: it offers to make one. Or paste another admin's key below.",
-                   "Aucune clé SSH n'a été trouvée au démarrage de l'atelier. Fermez l'atelier (le bouton en bas de cette page), puis double-cliquez à nouveau sur le lanceur : il propose d'en créer une. Ou collez ci-dessous la clé d'un autre admin.",
-                   "No se encontró ninguna clave SSH al arrancar el taller. Cierre el taller (el botón al final de esta página) y vuelva a hacer doble clic en el lanzador: le propone crear una. O pegue abajo la clave de otro administrador."],
+  "admin-none": ["No SSH key on this computer yet: make one here, it takes a minute.", "Pas encore de clé SSH sur cet ordinateur : créez-en une ici, ça prend une minute.", "Aún no hay clave SSH en este ordenador: cree una aquí, se tarda un minuto."],
+  "admin-new": ["Make a new SSH key", "Créer une nouvelle clé SSH", "Crear una clave SSH nueva"],
+  "admin-new-what": ["The key is made on this computer, in the hidden <code>.ssh</code> folder of your home folder, and its public half goes into the images. Choose a passphrase: it locks the key if this computer is stolen, and you type it each time you connect to a station.",
+                     "La clé est créée sur cet ordinateur, dans le dossier caché <code>.ssh</code> de votre dossier personnel, et sa moitié publique va dans les images. Choisissez une phrase de passe : elle verrouille la clé si cet ordinateur est volé, et vous la tapez à chaque connexion à une station.",
+                     "La clave se crea en este ordenador, en la carpeta oculta <code>.ssh</code> de su carpeta personal, y su mitad pública va en las imágenes. Elija una frase de paso: cierra la clave si le roban este ordenador, y la teclea cada vez que se conecta a una estación."],
+  pp1: ["Passphrase", "Phrase de passe", "Frase de paso"],
+  pp2: ["The same, once more", "La même, une seconde fois", "La misma, otra vez"],
+  "pp-what": ["At least 10 characters: three or four words you will remember is good. Write it down and keep it apart from this computer: nobody can recover it, not even you.",
+              "Au moins 10 caractères : trois ou quatre mots dont vous vous souviendrez, c'est bien. Notez-la et rangez-la loin de cet ordinateur : personne ne peut la retrouver, pas même vous.",
+              "Al menos 10 caracteres: tres o cuatro palabras que recuerde está bien. Apúntela y guárdela lejos de este ordenador: nadie puede recuperarla, ni siquiera usted."],
+  "pp-short": ["The passphrase needs at least 10 characters.", "La phrase de passe doit avoir au moins 10 caractères.", "La frase de paso necesita al menos 10 caracteres."],
+  "pp-differ": ["The two passphrases are not the same.", "Les deux phrases de passe ne sont pas les mêmes.", "Las dos frases de paso no son iguales."],
+  "make-key": ["Make the key", "Créer la clé", "Crear la clave"],
+  making: ["Making the key…", "Création de la clé…", "Creando la clave…"],
+  "made-h": ["Your new key, on this computer:", "Votre nouvelle clé, sur cet ordinateur :", "Su nueva clave, en este ordenador:"],
+  "made-priv": ["the private half: it never leaves this computer", "la moitié privée : elle ne quitte jamais cet ordinateur", "la mitad privada: nunca sale de este ordenador"],
+  "made-pub": ["the public half, now in the images", "la moitié publique, maintenant dans les images", "la mitad pública, ahora en las imágenes"],
+  "made-use": ["To connect to a station once it runs (its address in place of <station>):", "Pour se connecter à une station une fois en service (son adresse à la place de <station>) :", "Para conectarse a una estación ya en marcha (su dirección en lugar de <station>):"],
+  "admin-new-c": ["The builder runs in a container here, which can't write into your computer's <code>.ssh</code> folder. Make the key on your computer: open {where}, paste the line below, press Enter and choose a passphrase (at least 10 characters). Then close the builder (the button at the bottom of this page) and double-click the launcher again: it gives the new key to the page.",
+                  "Ici l'atelier tourne dans un conteneur, qui ne peut pas écrire dans le dossier <code>.ssh</code> de votre ordinateur. Créez la clé sur votre ordinateur : ouvrez {where}, collez la ligne ci-dessous, appuyez sur Entrée et choisissez une phrase de passe (au moins 10 caractères). Puis fermez l'atelier (le bouton en bas de cette page) et double-cliquez à nouveau sur le lanceur : il donne la nouvelle clé à la page.",
+                  "Aquí el taller funciona en un contenedor, que no puede escribir en la carpeta <code>.ssh</code> de su ordenador. Cree la clave en su ordenador: abra {where}, pegue la línea de abajo, pulse Intro y elija una frase de paso (al menos 10 caracteres). Después cierre el taller (el botón al final de esta página) y vuelva a hacer doble clic en el lanzador: le da la nueva clave a la página."],
+  "where-mac": ["the Terminal app", "l'app Terminal", "la app Terminal"],
+  "admin-new-c2": ["If it says the file already exists, answer n, then run the line again with -2 at the end of the name.", "S'il dit que le fichier existe déjà, répondez n, puis relancez la ligne avec -2 à la fin du nom.", "Si dice que el archivo ya existe, conteste n y vuelva a lanzar la línea con -2 al final del nombre."],
   "on-computer": ["On your computer:", "Sur votre ordinateur :", "En su ordenador:"],
   "admin-paste-h": ["Another admin's key", "La clé d'un autre admin", "La clave de otro administrador"],
   "admin-paste-what": ["Paste the content of their .pub file: one line that starts with ssh-ed25519 (or ssh-rsa, ecdsa-…). Only the type and the key are kept: the comment at the end, which often names the person, is dropped.",
                        "Collez le contenu de son fichier .pub : une ligne qui commence par ssh-ed25519 (ou ssh-rsa, ecdsa-…). Seuls le type et la clé sont gardés : le commentaire de la fin, qui nomme souvent la personne, est retiré.",
                        "Pegue el contenido de su archivo .pub: una línea que empieza por ssh-ed25519 (o ssh-rsa, ecdsa-…). Solo se guardan el tipo y la clave: el comentario del final, que a menudo nombra a la persona, se quita."],
   "add-key": ["Add this key", "Ajouter cette clé", "Añadir esta clave"],
-  "admin-backup": ["Keep a copy of your <em>private</em> key (<code>~/.ssh/id_ed25519</code>) on a USB stick kept away from this computer. Without it, the only way back into a station is to go to it and start it in failsafe mode.",
-                   "Gardez une copie de votre clé <em>privée</em> (<code>~/.ssh/id_ed25519</code>) sur une clé USB rangée loin de cet ordinateur. Sans elle, la seule façon de revenir dans une station est d'aller jusqu'à elle et de la démarrer en mode failsafe.",
-                   "Guarde una copia de su clave <em>privada</em> (<code>~/.ssh/id_ed25519</code>) en una memoria USB lejos de este ordenador. Sin ella, la única forma de volver a entrar en una estación es ir hasta ella y arrancarla en modo failsafe."],
+  "admin-backup": ["Keep a copy of your <em>private</em> key (the file in <code>.ssh</code> without <code>.pub</code>) and of its passphrase on a USB stick kept away from this computer. Without them, the only way back into a station is to go to it and start it in failsafe mode.",
+                   "Gardez une copie de votre clé <em>privée</em> (le fichier de <code>.ssh</code> sans <code>.pub</code>) et de sa phrase de passe sur une clé USB rangée loin de cet ordinateur. Sans elles, la seule façon de revenir dans une station est d'aller jusqu'à elle et de la démarrer en mode failsafe.",
+                   "Guarde una copia de su clave <em>privada</em> (el archivo de <code>.ssh</code> sin <code>.pub</code>) y de su frase de paso en una memoria USB lejos de este ordenador. Sin ellas, la única forma de volver a entrar en una estación es ir hasta ella y arrancarla en modo failsafe."],
   "country-h": ["Country", "Pays", "País"],
   "country-what": ["Where the stations will stand. Their radios follow that country's rules: which channels, how much power, the radar checks.",
                    "Là où les stations seront installées. Leurs radios suivent les règles de ce pays : quels canaux, quelle puissance, les tests radar.",
@@ -417,7 +461,9 @@ var T = {
   "key-notneeded": ["not needed by what you chose", "pas nécessaire pour ce que vous avez choisi", "no necesaria para lo que eligió"],
   "key-new": ["Make a new key (new village)", "Créer une nouvelle clé (nouveau village)", "Crear una clave nueva (pueblo nuevo)"],
   "key-enter": ["Enter the village's key", "Saisir la clé du village", "Escribir la clave del pueblo"],
-  "key-replace": ["Replace…", "Remplacer…", "Sustituir…"],
+  "key-file": ["Its file:", "Son fichier :", "Su archivo:"],
+  "key-new2": ["Make a new one…", "En créer une nouvelle…", "Crear una nueva…"],
+  "key-enter2": ["Enter another one…", "En saisir une autre…", "Escribir otra…"],
   "key-input-ph": ["8 to 63 letters and digits", "8 à 63 lettres et chiffres", "8 a 63 letras y cifras"],
   "key-confirm-replace": ["Replace this key? Every station already running with the old one loses its link until it is updated with the new image. Update the farthest first.",
                           "Remplacer cette clé ? Chaque station qui tourne déjà avec l'ancienne perd son lien jusqu'à sa mise à jour avec la nouvelle image. Mettre à jour la plus lointaine d'abord.",
@@ -433,11 +479,42 @@ var T = {
   "appr-what": ["A Raspberry Pi nest or tree keeps its data (its identities, the messages it holds for people) on a locked part of its card, <code>/home</code>. After a restart it stays locked until someone opens it. An <strong>approver</strong> is a person who can open it from their phone or laptop when the station asks, over Reticulum.",
                 "Un nid ou un arbre sur Raspberry Pi garde ses données (ses identités, les messages qu'il garde pour les gens) sur une partie verrouillée de sa carte, <code>/home</code>. Après un redémarrage, elle reste verrouillée jusqu'à ce que quelqu'un l'ouvre. Un <strong>approbateur</strong> est une personne qui peut l'ouvrir depuis son téléphone ou son portable quand la station le demande, par Reticulum.",
                 "Un nido o un árbol en Raspberry Pi guarda sus datos (sus identidades, los mensajes que guarda para la gente) en una parte cerrada de su tarjeta, <code>/home</code>. Tras un reinicio sigue cerrada hasta que alguien la abra. Un <strong>aprobador</strong> es una persona que puede abrirla desde su teléfono o su portátil cuando la estación lo pide, por Reticulum."],
-  "appr-how": ["Each approver runs <code>sparrows-approve id</code> (in <code>approver/</code>) and gives you the line it prints: 128 characters, 0 to 9 and a to f. Paste one per line. No names: only the keys. None at all is fine too: then <code>/home</code> is opened by hand, with its passphrase.",
-               "Chaque approbateur lance <code>sparrows-approve id</code> (dans <code>approver/</code>) et vous donne la ligne affichée : 128 caractères, de 0 à 9 et de a à f. Collez-en une par ligne. Pas de noms : seulement les clés. Aucun approbateur, c'est possible aussi : <code>/home</code> s'ouvre alors à la main, avec sa phrase de passe.",
-               "Cada aprobador lanza <code>sparrows-approve id</code> (en <code>approver/</code>) y le da la línea que aparece: 128 caracteres, de 0 a 9 y de a a f. Pegue una por línea. Sin nombres: solo las claves. Ninguno también vale: entonces <code>/home</code> se abre a mano, con su frase de paso."],
-  "appr-ph": ["one approver key per line", "une clé d'approbateur par ligne", "una clave de aprobador por línea"],
-  "appr-none-btn": ["No approvers", "Aucun approbateur", "Ningún aprobador"],
+  "appr-none-btn": ["No approvers: /home is opened by hand", "Aucun approbateur : /home s'ouvre à la main", "Ningún aprobador: /home se abre a mano"],
+  "appr-list-h": ["The images will carry these approvers:", "Les images porteront ces approbateurs :", "Las imágenes llevarán estos aprobadores:"],
+  "appr-notyet": ["None chosen yet. Add one below, or choose none: then /home is opened by hand, with its passphrase.", "Aucun choisi pour l'instant. Ajoutez-en un ci-dessous, ou choisissez aucun : /home s'ouvre alors à la main, avec sa phrase de passe.", "Aún no se eligió ninguno. Añada uno abajo, o elija ninguno: entonces /home se abre a mano, con su frase de paso."],
+  "appr-empty": ["None: /home is opened by hand, with its passphrase.", "Aucun : /home s'ouvre à la main, avec sa phrase de passe.", "Ninguno: /home se abre a mano, con su frase de paso."],
+  "appr-key": ["Key", "Clé", "Clave"],
+  "appr-from": ["Where it comes from", "D'où elle vient", "De dónde viene"],
+  "appr-this": ["this computer", "cet ordinateur", "este ordenador"],
+  "appr-nonote": ["pasted here, no note", "collée ici, sans note", "pegada aquí, sin nota"],
+  "appr-bad": ["not a key: remove it", "pas une clé : retirez-la", "no es una clave: quítela"],
+  "appr-file": ["The list:", "La liste :", "La lista:"],
+  remove: ["Remove", "Retirer", "Quitar"],
+  "appr-remove-confirm": ["Remove this approver? The images built from now on won't let it open /home. Stations already running keep it until they are updated.", "Retirer cet approbateur ? Les images construites à partir de maintenant ne le laisseront plus ouvrir /home. Les stations déjà en service le gardent jusqu'à leur mise à jour.", "¿Quitar este aprobador? Las imágenes construidas desde ahora ya no le dejarán abrir /home. Las estaciones ya en marcha lo conservan hasta que se actualicen."],
+  "appr-me-h": ["This computer as an approver", "Cet ordinateur comme approbateur", "Este ordenador como aprobador"],
+  "appr-me-what": ["An approver answers from a laptop or a phone that is in the village when a station asks. This computer can be one: it keeps an identity of its own in <code>~/.sparrows-approver</code>, and you answer with <code>approver/sparrows-approve watch</code> (handbook, “Locked /home”).",
+                   "Un approbateur répond depuis un portable ou un téléphone qui est dans le village quand une station le demande. Cet ordinateur peut en être un : il garde une identité à lui dans <code>~/.sparrows-approver</code>, et vous répondez avec <code>approver/sparrows-approve watch</code> (manuel, « /home verrouillé »).",
+                   "Un aprobador responde desde un portátil o un teléfono que está en el pueblo cuando una estación lo pide. Este ordenador puede serlo: guarda una identidad propia en <code>~/.sparrows-approver</code>, y usted responde con <code>approver/sparrows-approve watch</code> (manual, «/home cerrado»)."],
+  "appr-me-make": ["Make this computer an approver", "Faire de cet ordinateur un approbateur", "Hacer de este ordenador un aprobador"],
+  "appr-me-is": ["This computer is an approver. Its key:", "Cet ordinateur est un approbateur. Sa clé :", "Este ordenador es un aprobador. Su clave:"],
+  "appr-me-in": ["in the list", "dans la liste", "en la lista"],
+  "appr-me-add": ["Put it in the list", "La mettre dans la liste", "Ponerla en la lista"],
+  "appr-me-new": ["Make a new one…", "En créer une nouvelle…", "Crear una nueva…"],
+  "appr-me-new-confirm": ["Make a new approver identity for this computer? The old one is kept aside (identity.old-…) and its key leaves the list: the stations already running with it can be opened with it only until they are updated. Do this if this computer may have been copied or stolen.",
+                          "Créer une nouvelle identité d'approbateur pour cet ordinateur ? L'ancienne est mise de côté (identity.old-…) et sa clé quitte la liste : les stations déjà en service avec elle ne peuvent être ouvertes avec elle que jusqu'à leur mise à jour. À faire si cet ordinateur a pu être copié ou volé.",
+                          "¿Crear una identidad de aprobador nueva para este ordenador? La antigua se guarda aparte (identity.old-…) y su clave sale de la lista: las estaciones ya en marcha con ella solo se pueden abrir con ella hasta que se actualicen. Hágalo si este ordenador pudo ser copiado o robado."],
+  "appr-me-norns": ["This computer can't be an approver yet: the approver's tool needs Reticulum. Install it in a terminal, then check again:", "Cet ordinateur ne peut pas encore être approbateur : l'outil de l'approbateur a besoin de Reticulum. Installez-le dans un terminal, puis vérifiez à nouveau :", "Este ordenador aún no puede ser aprobador: la herramienta del aprobador necesita Reticulum. Instálelo en un terminal y compruebe otra vez:"],
+  "appr-me-pep": ["If pip answers “externally-managed-environment”, add --user --break-system-packages at the end: it installs it for you only.", "Si pip répond « externally-managed-environment », ajoutez --user --break-system-packages à la fin : il l'installe pour vous seul.", "Si pip contesta «externally-managed-environment», añada --user --break-system-packages al final: lo instala solo para usted."],
+  "appr-me-unknown": ["This computer has an approver identity, but without Reticulum its key can't be read here.", "Cet ordinateur a une identité d'approbateur, mais sans Reticulum sa clé ne peut pas être lue ici.", "Este ordenador tiene una identidad de aprobador, pero sin Reticulum su clave no se puede leer aquí."],
+  "appr-me-c": ["The builder runs in a container here: an identity made in it would be lost when it closes. Make it on the approver's laptop or phone instead (below).", "Ici l'atelier tourne dans un conteneur : une identité créée dedans serait perdue à sa fermeture. Créez-la plutôt sur le portable ou le téléphone de l'approbateur (ci-dessous).", "Aquí el taller funciona en un contenedor: una identidad creada en él se perdería al cerrarlo. Créela en el portátil o el teléfono del aprobador (abajo)."],
+  "appr-other-h": ["Someone else's approver key", "La clé d'approbateur de quelqu'un d'autre", "La clave de aprobador de otra persona"],
+  "appr-other-what": ["On their laptop or their phone (Termux), they install the approver's tool and run <code>sparrows-approve id</code> (handbook, “Locked /home”). It prints a line of 128 characters, 0 to 9 and a to f: paste it here.",
+                      "Sur son portable ou son téléphone (Termux), la personne installe l'outil de l'approbateur et lance <code>sparrows-approve id</code> (manuel, « /home verrouillé »). Il affiche une ligne de 128 caractères, de 0 à 9 et de a à f : collez-la ici.",
+                      "En su portátil o su teléfono (Termux), la persona instala la herramienta del aprobador y lanza <code>sparrows-approve id</code> (manual, «/home cerrado»). Muestra una línea de 128 caracteres, de 0 a 9 y de a a f: péguela aquí."],
+  "appr-key-ph": ["their key: 128 characters", "sa clé : 128 caractères", "su clave: 128 caracteres"],
+  "appr-note": ["A note for you: which phone or laptop it is", "Une note pour vous : quel téléphone ou portable c'est", "Una nota para usted: qué teléfono o portátil es"],
+  "appr-note-what": ["It stays on this computer, never in the images. No names: “the school laptop”, not a person's name.", "Elle reste sur cet ordinateur, jamais dans les images. Pas de noms : « le portable de l'école », pas le nom d'une personne.", "Se queda en este ordenador, nunca en las imágenes. Sin nombres: «el portátil de la escuela», no el nombre de una persona."],
+  "appr-add": ["Add this approver", "Ajouter cet approbateur", "Añadir este aprobador"],
   "appr-n": ["{n} approver(s)", "{n} approbateur(s)", "{n} aprobador(es)"],
   "appr-zero": ["None: opened by hand", "Aucun : ouverture à la main", "Ninguno: se abre a mano"],
   "appr-private": ["Never paste a Sideband identity backup: that is a <strong>private</strong> key. Whoever has it can be that person. The page refuses it, but if one went anywhere, make a new identity in Sideband.",
@@ -459,15 +536,9 @@ var T = {
   copied: ["Copied", "Copié", "Copiado"],
 
   // 2. Choose
-  "s2-intro": ["Each line is one kind of station: a role on a device. Every station of a line gets the same image, so you build each line once, however many stations it has. Tick the ones to build.",
-               "Chaque ligne est un genre de station : un rôle sur un appareil. Toutes les stations d'une ligne reçoivent la même image : on construit chaque ligne une seule fois, quel que soit le nombre de stations. Cochez celles à construire.",
-               "Cada línea es un tipo de estación: un papel en un aparato. Todas las estaciones de una línea reciben la misma imagen, así que cada línea se construye una sola vez, tenga las estaciones que tenga. Marque las que quiere construir."],
-  "roles-h": ["What do the roles mean?", "Que veulent dire les rôles ?", "¿Qué significan los papeles?"],
-  "roles-more": ["A station can hold two roles when it has the room: tree + feeder, nest + feeder.", "Une station peut tenir deux rôles quand elle a la place : arbre + mangeoire, nid + mangeoire.", "Una estación puede tener dos papeles cuando tiene sitio: árbol + comedero, nido + comedero."],
-  all: ["All", "Toutes", "Todas"],
-  none: ["None", "Aucune", "Ninguna"],
-  "lines-none": ["No device in profiles.txt yet: add one below.", "Aucun appareil dans profiles.txt pour l'instant : ajoutez-en un ci-dessous.", "Aún no hay ningún aparato en profiles.txt: añada uno abajo."],
-  cant: ["Can't be built:", "Ne peut pas être construite :", "No se puede construir:"],
+  "s2-intro": ["Find your device, then choose what it will do. Add each kind of station your village needs: stations of the same kind share one image, built once however many there are.",
+               "Trouvez votre appareil, puis choisissez ce qu'il fera. Ajoutez chaque genre de station dont votre village a besoin : les stations d'un même genre partagent une image, construite une seule fois, quel que soit leur nombre.",
+               "Busque su aparato y elija lo que hará. Añada cada tipo de estación que su pueblo necesita: las estaciones de un mismo tipo comparten una imagen, construida una sola vez, sean cuantas sean."],
   special: ["special", "spécial", "especial"],
   services: ["Services", "Services", "Servicios"],
   power: ["Radio power:", "Puissance radio :", "Potencia de radio:"],
@@ -497,20 +568,37 @@ var T = {
   "s-none": ["none", "aucun", "ninguno"],
   "s-reticulum": ["Reticulum relay and the Sparrows page", "relais Reticulum et la page Sparrows", "relé Reticulum y la página Sparrows"],
   "s-nest": ["nest: addresses for phones, welcome page, message store, Reticulum", "nid : adresses des téléphones, page d'accueil, boîte aux lettres, Reticulum", "nido: direcciones de los teléfonos, página de bienvenida, buzón, Reticulum"],
+  "dev-h": ["Your device", "Votre appareil", "Su aparato"],
+  "dev-search": ["Its name, as written on it or on its box", "Son nom, tel qu'il est écrit dessus ou sur sa boîte", "Su nombre, como está escrito en él o en su caja"],
+  "dev-ph": ["e.g. Pi Zero 2 W, EAP225, CPE510", "ex. Pi Zero 2 W, EAP225, CPE510", "p. ej. Pi Zero 2 W, EAP225, CPE510"],
+  "dev-net": ["The devices Sparrows already knows come first. The others come from OpenWrt's list of every device it supports, which needs the Internet (not the Sparrows Wi-Fi).",
+              "Les appareils que Sparrows connaît déjà viennent d'abord. Les autres viennent de la liste d'OpenWrt de tous les appareils qu'il prend en charge, qui demande Internet (pas le Wi-Fi Sparrows).",
+              "Los aparatos que Sparrows ya conoce salen primero. Los demás vienen de la lista de OpenWrt de todos los aparatos que soporta, que necesita Internet (no el Wi-Fi Sparrows)."],
+  "dev-known": ["known to Sparrows", "connu de Sparrows", "conocido por Sparrows"],
+  "dev-openwrt": ["from OpenWrt's list", "de la liste d'OpenWrt", "de la lista de OpenWrt"],
+  "dev-see": ["For the {n}: choose it above, not this one.", "Pour le {n} : choisissez-le plus haut, pas celui-ci.", "Para el {n}: elíjalo arriba, no este."],
+  "dev-nolist": ["OpenWrt's list could not be fetched (no Internet?): only the devices Sparrows knows are searched.", "La liste d'OpenWrt n'a pas pu être récupérée (pas d'Internet ?) : seuls les appareils que Sparrows connaît sont cherchés.", "No se pudo descargar la lista de OpenWrt (¿sin Internet?): solo se buscan los aparatos que Sparrows conoce."],
+  "reading-dev": ["Reading what this device can do…", "Lecture de ce que cet appareil sait faire…", "Leyendo lo que este aparato sabe hacer…"],
 
-  "add-h": ["My device is not in the list", "Mon appareil n'est pas dans la liste", "Mi aparato no está en la lista"],
-  "add-what": ["Find it in OpenWrt's list of every device it supports, choose its role and its radio power: the line goes into profiles.txt, marked “not yet tested” until a station has run on the bench.",
-               "Trouvez-le dans la liste d'OpenWrt de tous les appareils pris en charge, choisissez son rôle et sa puissance radio : la ligne va dans profiles.txt, marquée « pas encore testée » jusqu'à ce qu'une station ait tourné sur le banc.",
-               "Búsquelo en la lista de OpenWrt de todos los aparatos que soporta, elija su papel y su potencia de radio: la línea va a profiles.txt, marcada «aún sin probar» hasta que una estación haya funcionado en el banco."],
-  "add-search": ["Part of the model name", "Une partie du nom du modèle", "Parte del nombre del modelo"],
-  "add-search-ph": ["e.g. eap225, cpe510, raspberry pi 4", "ex. eap225, cpe510, raspberry pi 4", "p. ej. eap225, cpe510, raspberry pi 4"],
-  "add-net": ["Needs the Internet (not the Sparrows Wi-Fi). Several words: all must match.", "Il faut Internet (pas le Wi-Fi Sparrows). Plusieurs mots : tous doivent correspondre.", "Hace falta Internet (no el Wi-Fi Sparrows). Varias palabras: todas deben coincidir."],
   search: ["Search", "Chercher", "Buscar"],
   searching: ["Searching OpenWrt's list…", "Recherche dans la liste d'OpenWrt…", "Buscando en la lista de OpenWrt…"],
   "found-n": ["{n} device(s) found. Pick yours:", "{n} appareil(s) trouvé(s). Choisissez le vôtre :", "{n} aparato(s) encontrado(s). Elija el suyo:"],
   "found-more": ["Too many: add a word (a model, a version).", "Trop nombreux : ajoutez un mot (un modèle, une version).", "Demasiados: añada una palabra (un modelo, una versión)."],
   "found-0": ["No device matches. Try fewer or other words.", "Aucun appareil ne correspond. Essayez moins de mots, ou d'autres.", "Ningún aparato coincide. Pruebe con menos palabras, u otras."],
-  "add-role": ["Its role", "Son rôle", "Su papel"],
+  "job-h": ["What will it do?", "Que fera-t-il ?", "¿Qué hará?"],
+  "job-unknown": ["Sparrows doesn't know this device yet: what its radios can do is not checked. On its page at openwrt.org, look at its bands: a band it doesn't have gets the power -.",
+                  "Sparrows ne connaît pas encore cet appareil : ce que ses radios savent faire n'est pas vérifié. Sur sa page d'openwrt.org, regardez ses bandes : une bande qu'il n'a pas reçoit la puissance -.",
+                  "Sparrows aún no conoce este aparato: no se comprueba lo que saben hacer sus radios. En su página de openwrt.org, mire sus bandas: una banda que no tiene recibe la potencia -."],
+  "job-cant-h": ["Not possible on this device ({n})", "Pas possible sur cet appareil ({n})", "No es posible en este aparato ({n})"],
+  "need-perch": ["needs a 5 GHz radio that links to far stations (a flyway)", "il faut une radio 5 GHz qui se relie à des stations lointaines (une voie)", "hace falta una radio de 5 GHz que se una a estaciones lejanas (una ruta)"],
+  "need-hedge": ["needs a 2.4 GHz radio that can mesh with other stations (802.11s)", "il faut une radio 2,4 GHz capable de mailler avec d'autres stations (802.11s)", "hace falta una radio de 2,4 GHz capaz de hacer malla con otras estaciones (802.11s)"],
+  "need-feeder": ["needs a radio that can serve the open Wi-Fi (an access point)", "il faut une radio capable de servir le Wi-Fi ouvert (un point d'accès)", "hace falta una radio capaz de servir el Wi-Fi abierto (un punto de acceso)"],
+  "need-tree": ["can't run Reticulum on this device", "Reticulum ne peut pas tourner sur cet appareil", "Reticulum no puede funcionar en este aparato"],
+  "need-nest": ["can't be a nest on this device", "ne peut pas être un nid sur cet appareil", "no puede ser un nido en este aparato"],
+  "need-target": ["this device belongs to another family of OpenWrt (another target)", "cet appareil appartient à une autre famille d'OpenWrt (une autre cible)", "este aparato pertenece a otra familia de OpenWrt (otro objetivo)"],
+  "job-room": ["Reticulum needs room: a device with an SD card or a disk (a Raspberry Pi…). It doesn't fit on a router with 8 to 16 MB of flash.", "Reticulum demande de la place : un appareil avec une carte SD ou un disque (un Raspberry Pi…). Il ne tient pas sur un routeur de 8 à 16 Mo de flash.", "Reticulum necesita sitio: un aparato con tarjeta SD o disco (una Raspberry Pi…). No cabe en un router de 8 a 16 MB de flash."],
+  "job-power-known": ["The power already chosen for this kind of station. Change it here and it changes for every station of this kind at their next update.", "La puissance déjà choisie pour ce genre de station. Changez-la ici et elle change pour toutes les stations de ce genre à leur prochaine mise à jour.", "La potencia ya elegida para este tipo de estación. Cámbiela aquí y cambia para todas las estaciones de este tipo en su próxima actualización."],
+  "job-more": ["More", "Plus", "Más"],
   "role-manual": ["Special: choose what each port and radio does", "Spécial : choisir ce que fait chaque port et chaque radio", "Especial: elegir lo que hace cada puerto y cada radio"],
   "what-manual": ["for a device no role fits", "pour un appareil qu'aucun rôle ne décrit", "para un aparato al que no le va ningún papel"],
   "add-name": ["A name for this kind of station", "Un nom pour ce genre de station", "Un nombre para este tipo de estación"],
@@ -526,12 +614,15 @@ var T = {
   "add-form": ["the name takes lowercase letters, digits and - only, starting with a letter; each power is a whole number from 0 to 30, or - for a band not used.", "le nom ne prend que des lettres minuscules, des chiffres et -, en commençant par une lettre ; chaque puissance est un nombre entier de 0 à 30, ou - pour une bande pas utilisée.", "el nombre solo lleva minúsculas, cifras y -, empezando por una letra; cada potencia es un número entero de 0 a 30, o - para una banda sin usar."],
   "add-preview": ["What each port and radio will do:", "Ce que fera chaque port et chaque radio :", "Lo que hará cada puerto y cada radio:"],
   "add-cant": ["This can't work:", "Ça ne peut pas marcher :", "Esto no puede funcionar:"],
-  "add-exists": ["This role on this device is already in the list.", "Ce rôle sur cet appareil est déjà dans la liste.", "Este papel en este aparato ya está en la lista."],
-  "add-go": ["Add to the list", "Ajouter à la liste", "Añadir a la lista"],
-  "add-go-what": ["This first downloads OpenWrt's Image Builder for this device's family (once, a few hundred MB) to check that OpenWrt can build it.",
-                  "Cela télécharge d'abord l'Image Builder d'OpenWrt pour la famille de cet appareil (une fois, quelques centaines de Mo) pour vérifier qu'OpenWrt sait le construire.",
-                  "Esto descarga primero el Image Builder de OpenWrt para la familia de este aparato (una vez, unos cientos de MB) para comprobar que OpenWrt sabe construirlo."],
-  "add-done": ["Added. It is in the list above, ticked.", "Ajouté. Il est dans la liste ci-dessus, coché.", "Añadido. Está en la lista de arriba, marcado."],
+  "basket-add": ["Add to the stations to build", "Ajouter aux stations à construire", "Añadir a las estaciones por construir"],
+  "job-added": ["Added to the stations to build, below. Another one?", "Ajoutée aux stations à construire, ci-dessous. Une autre ?", "Añadida a las estaciones por construir, abajo. ¿Otra?"],
+  "add-go-what": ["The first time for this kind of station, the builder checks that OpenWrt can build it for this device: for a new family of devices it downloads OpenWrt's tools for them (once, a few hundred MB, needs the Internet).",
+                  "La première fois pour ce genre de station, l'atelier vérifie qu'OpenWrt sait le construire pour cet appareil : pour une nouvelle famille d'appareils, il télécharge leurs outils OpenWrt (une fois, quelques centaines de Mo, il faut Internet).",
+                  "La primera vez para este tipo de estación, el taller comprueba que OpenWrt sabe construirlo para este aparato: para una familia de aparatos nueva descarga sus herramientas de OpenWrt (una vez, unos cientos de MB, hace falta Internet)."],
+  "add-done": ["Added to the stations to build, below.", "Ajoutée aux stations à construire, ci-dessous.", "Añadida a las estaciones por construir, abajo."],
+  "basket-h": ["Stations to build", "Stations à construire", "Estaciones por construir"],
+  "basket-0": ["Nothing yet: find a device above, then choose what it will do.", "Rien pour l'instant : trouvez un appareil ci-dessus, puis choisissez ce qu'il fera.", "Nada por ahora: busque un aparato arriba y elija lo que hará."],
+  "on-dev": ["on", "sur", "en"],
 
   // 3. Build
   "ver-h": ["OpenWrt release", "Version d'OpenWrt", "Versión de OpenWrt"],
@@ -545,7 +636,7 @@ var T = {
   "skip-rules": ["Skip the check of the hard rules", "Sauter la vérification des règles dures", "Saltar la comprobación de las reglas firmes"],
   "skip-rules-what": ["It stops an image that would hold a firewall, DHCP, PPP, or a web interface nobody asked for.", "Elle arrête une image qui contiendrait un pare-feu, DHCP, PPP, ou une interface web que personne n'a demandée.", "Detiene una imagen que llevaría un cortafuegos, DHCP, PPP, o una interfaz web que nadie pidió."],
   "build-n": ["Build {n} image(s)", "Construire {n} image(s)", "Construir {n} imagen(es)"],
-  "build-0": ["Tick at least one station in step 2", "Cochez au moins une station à l'étape 2", "Marque al menos una estación en el paso 2"],
+  "build-0": ["Add at least one station in step 2", "Ajoutez au moins une station à l'étape 2", "Añada al menos una estación en el paso 2"],
   "sum-h": ["Before building", "Avant de construire", "Antes de construir"],
   "need-admin": ["Add your admin key (step 1).", "Ajoutez votre clé d'admin (étape 1).", "Añada su clave de administración (paso 1)."],
   "need-country": ["Choose the country (step 1).", "Choisissez le pays (étape 1).", "Elija el país (paso 1)."],
@@ -601,9 +692,15 @@ var T = {
   "err-not-a-key": ["That is not a key: nothing was kept.", "Ce n'est pas une clé : rien n'a été gardé.", "Eso no es una clave: no se guardó nada."],
   "err-bad-key": ["A radio key is one line of 8 to 63 characters, letters and digits (no accents).", "Une clé radio, c'est une ligne de 8 à 63 caractères, lettres et chiffres (sans accents).", "Una clave de radio es una línea de 8 a 63 caracteres, letras y cifras (sin acentos)."],
   "err-no-list": ["OpenWrt's list could not be fetched. Connect this computer to the Internet (not the Sparrows Wi-Fi), then try again.", "La liste d'OpenWrt n'a pas pu être récupérée. Connectez cet ordinateur à Internet (pas au Wi-Fi Sparrows), puis réessayez.", "No se pudo descargar la lista de OpenWrt. Conecte este ordenador a Internet (no al Wi-Fi Sparrows) y vuelva a intentarlo."],
-  "err-appr-private-key": ["That is a Sideband identity backup, a private key: nothing was kept. If it went anywhere, make a new identity in Sideband. An approver key comes from sparrows-approve id.", "C'est une sauvegarde d'identité Sideband, une clé privée : rien n'a été gardé. Si elle est partie quelque part, créez une nouvelle identité dans Sideband. Une clé d'approbateur vient de sparrows-approve id.", "Es una copia de identidad de Sideband, una clave privada: no se guardó nada. Si llegó a alguna parte, cree una identidad nueva en Sideband. Una clave de aprobador sale de sparrows-approve id."],
-  "err-appr-not-a-key": ["A line is not an approver key (128 characters, 0 to 9 and a to f): nothing was kept.", "Une ligne n'est pas une clé d'approbateur (128 caractères, de 0 à 9 et de a à f) : rien n'a été gardé.", "Una línea no es una clave de aprobador (128 caracteres, de 0 a 9 y de a a f): no se guardó nada."],
   "err-exists": ["That key is already set.", "Cette clé est déjà réglée.", "Esa clave ya está puesta."],
+  "err-appr-private-key": ["That is a Sideband identity backup, a private key: nothing was kept. If it went anywhere, make a new identity in Sideband. An approver key comes from sparrows-approve id.", "C'est une sauvegarde d'identité Sideband, une clé privée : rien n'a été gardé. Si elle est partie quelque part, créez une nouvelle identité dans Sideband. Une clé d'approbateur vient de sparrows-approve id.", "Es una copia de identidad de Sideband, una clave privada: no se guardó nada. Si llegó a alguna parte, cree una identidad nueva en Sideband. Una clave de aprobador sale de sparrows-approve id."],
+  "err-appr-not-a-key": ["That is not an approver key (128 characters, 0 to 9 and a to f): nothing was kept.", "Ce n'est pas une clé d'approbateur (128 caractères, de 0 à 9 et de a à f) : rien n'a été gardé.", "Eso no es una clave de aprobador (128 caracteres, de 0 a 9 y de a a f): no se guardó nada."],
+  "err-passphrase": ["The passphrase needs at least 10 characters, on one line.", "La phrase de passe doit avoir au moins 10 caractères, sur une ligne.", "La frase de paso necesita al menos 10 caracteres, en una línea."],
+  "err-keygen": ["ssh-keygen could not make the key: nothing was kept. Try again.", "ssh-keygen n'a pas pu créer la clé : rien n'a été gardé. Réessayez.", "ssh-keygen no pudo crear la clave: no se guardó nada. Inténtelo otra vez."],
+  "err-no-ssh-keygen": ["ssh-keygen is missing on this computer: sudo apt install openssh-client", "ssh-keygen manque sur cet ordinateur : sudo apt install openssh-client", "Falta ssh-keygen en este ordenador: sudo apt install openssh-client"],
+  "err-container": ["Not in the builder's container: it would be lost when the builder closes. Do it on your computer.", "Pas dans le conteneur de l'atelier : ce serait perdu à sa fermeture. Faites-le sur votre ordinateur.", "No en el contenedor del taller: se perdería al cerrarlo. Hágalo en su ordenador."],
+  "err-no-rns": ["Reticulum is not installed for python3 on this computer.", "Reticulum n'est pas installé pour python3 sur cet ordinateur.", "Reticulum no está instalado para python3 en este ordenador."],
+  "err-bad-line": ["This can't be built: check the powers (0 to 30, or -).", "Ça ne peut pas être construit : vérifiez les puissances (0 à 30, ou -).", "Esto no se puede construir: compruebe las potencias (0 a 30, o -)."],
   already: ["This key is already in the images.", "Cette clé est déjà dans les images.", "Esta clave ya está en las imágenes."],
   "images-h": ["Images ready", "Images prêtes", "Imágenes listas"],
   "images-ver": ["Version {v}, in build/images/latest:", "Version {v}, dans build/images/latest :", "Versión {v}, en build/images/latest:"],
@@ -723,9 +820,30 @@ function refusal(r){
 
 // ------------------------------------------------------------------ state
 var S = null;                  // what the server said last (api state)
-var sel = {};                  // ticked lines, by number
+var sel = {};                  // the stations to build: lines of profiles.txt, by number
 var firstLoad = true;
-var add = { found: [], pick: null, role: "feeder", manual: false, check: null, timer: null };
+// Step 2: the device found and picked, what it can be (api roles), the role chosen
+var dev = { found: [], nolist: false, pick: null, roles: null, role: null, manual: false, timer: null, last: null };
+var made = null;               // the SSH key just made here
+var appr = null;               // the approvers, as the server said last
+
+// What this browser keeps between visits: the stations to build (role|profile) and the names of the
+// devices found. Only here, never sent anywhere; lost with the browser's data, which is fine
+function kept(name, dflt){ try { return JSON.parse(localStorage.getItem("sparrows-builder-" + name)) || dflt; } catch (e) { return dflt; } }
+function keep(name, v){ try { localStorage.setItem("sparrows-builder-" + name, JSON.stringify(v)); } catch (e) {} }
+var basket = kept("basket", []);
+var names = kept("names", {});
+function inBasket(l){ return basket.indexOf(l.role + "|" + l.profile) >= 0; }
+function toBasket(role, profile){
+  var k = role + "|" + profile;
+  if (basket.indexOf(k) < 0) { basket.push(k); keep("basket", basket); }
+}
+function fromBasket(l){
+  basket = basket.filter(function(k){ return k !== l.role + "|" + l.profile; });
+  keep("basket", basket);
+  delete sel[l.n];
+}
+function devName(p){ return names[p] || (S && S.devnames && S.devnames[p]) || p; }
 var sd = { images: [], disks: [], dev: null, look: null, mode: null };
 
 function refresh(){
@@ -736,7 +854,8 @@ function refresh(){
       $("ver").value = s.openwrt || "";
       firstLoad = false;
     }
-    Object.keys(sel).forEach(function(n){ if (!s.lines.some(function(l){ return l.n === +n && l.ok; })) delete sel[n]; });
+    sel = {};
+    s.lines.forEach(function(l){ if (l.ok && inBasket(l)) sel[l.n] = true; });
     $("tao-link").hidden = !s.tao;
     render();
     if (s.job && s.job.running) follow();
@@ -775,7 +894,8 @@ function isSD(l){ return /^bcm27xx\//.test(l.target) || /rpi|raspberry/i.test(l.
 function render(){
   if (!S) return;
   renderReady();
-  renderLines();
+  renderAppr();
+  renderBasket();
   renderSummary();
   renderImages();
   renderSD();
@@ -803,9 +923,9 @@ function renderReady(){
       mine.appendChild(row);
     });
   }
-  var noKey = !(S.sshkeys && S.sshkeys.length) && !n;
-  $("admin-none").hidden = !noKey || S.container;
-  $("admin-none-c").hidden = !noKey || !S.container;
+  if (!(S.sshkeys && S.sshkeys.length) && !n) mine.appendChild(el("p", { text: t("admin-none") }));
+  renderMade();
+  if (S.container) renderAdminC();
   // In the container the page can't open a folder: it says where it is
   document.querySelector("[data-open=secrets]").hidden = S.container;
   $("secrets-path").hidden = !S.container;
@@ -832,7 +952,10 @@ function renderReady(){
       acts.appendChild(el("button", { "class": "btn", type: "button", text: t("key-new"), onclick: function(){ setKey(k, "random", "", false); } }));
       acts.appendChild(el("button", { "class": "btn", type: "button", text: t("key-enter"), onclick: function(){ form.hidden = false; input.focus(); } }));
     } else {
-      acts.appendChild(el("button", { "class": "btn danger", type: "button", text: t("key-replace"), onclick: function(){
+      card.appendChild(el("p", { "class": "small" }, [t("key-file") + " ", el("code", { text: S.container ? hostPath("secrets/" + k + ".key") : S.dir + "/secrets/" + k + ".key" })]));
+      acts.appendChild(el("button", { "class": "btn danger", type: "button", text: t("key-new2"), onclick: function(){
+        if (confirm(t("key-confirm-replace"))) setKey(k, "random", "", true); } }));
+      acts.appendChild(el("button", { "class": "btn danger", type: "button", text: t("key-enter2"), onclick: function(){
         if (confirm(t("key-confirm-replace"))) { form.hidden = false; input.focus(); } } }));
     }
     card.appendChild(acts);
@@ -840,13 +963,6 @@ function renderReady(){
     card.appendChild(el("p", { "class": "msg small", id: "key-msg-" + k, "aria-live": "polite" }));
     box.appendChild(card);
   });
-
-  // Approvers
-  var a = S.approvers;
-  var home = chosen().some(function(l){ return l.home; });
-  if (a === "missing") setPill("st-appr", home ? "todo" : "opt", home ? t("todo") : t("optional"));
-  else if (a === "bad") setPill("st-appr", "bad", t("problem"));
-  else setPill("st-appr", "ok", +a ? tf("appr-n", { n: a }) : t("appr-zero"));
 
   // This computer
   var miss = S.missing || [];
@@ -886,42 +1002,32 @@ function fillCountries(cur){
   s.value = keep;
 }
 
-function renderLines(){
-  var box = clear($("lines"));
-  var chips = clear($("pick-chips"));
-  if (!S.lines.length) { box.appendChild(el("p", { "class": "muted", text: t("lines-none") })); return; }
-  chips.appendChild(el("button", { "class": "pillbtn", type: "button", text: t("all"), onclick: function(){
-    S.lines.forEach(function(l){ if (l.ok) sel[l.n] = true; }); render(); } }));
-  chips.appendChild(el("button", { "class": "pillbtn", type: "button", text: t("none"), onclick: function(){ sel = {}; render(); } }));
-  var roles = {};
-  S.lines.forEach(function(l){ if (l.ok && !l.spec) l.role.split("+").forEach(function(r){ roles[r] = true; }); });
-  Object.keys(roles).forEach(function(r){
-    chips.appendChild(el("button", { "class": "pillbtn", type: "button", text: roleName(r) + " +", onclick: function(){
-      S.lines.forEach(function(l){ if (l.ok && !l.spec && l.role.split("+").indexOf(r) >= 0) sel[l.n] = true; }); render(); } }));
-  });
-
-  S.lines.forEach(function(l){
-    var id = "line-" + l.n;
-    var cb = el("input", { type: "checkbox", id: id, disabled: !l.ok });
-    cb.checked = !!sel[l.n];
-    cb.addEventListener("change", function(){ if (cb.checked) sel[l.n] = true; else delete sel[l.n]; render(); });
-    var title = el("h3", {}, [el("label", { "for": id, text: roleName(l.role, l.spec) })]);
-    var body = el("div", {}, [title, el("div", { "class": "dev" }, [l.profile + "  ", el("span", { "class": "small", text: l.target })])]);
-    if (!l.ok) {
-      body.appendChild(el("p", { "class": "small" }, [el("strong", { text: t("cant") + " " }), l.why]));
-    } else {
-      if (!l.spec && T["what-" + l.role]) body.appendChild(el("p", { "class": "small muted", text: t("what-" + l.role) }));
-      body.appendChild(ifTable(l));
-      body.appendChild(el("p", { "class": "small muted", text: t("power") + " " + t("b24") + " " + (l.tx2 === "-" ? t("u-off") : l.tx2 + " dBm") +
-        " · 5 GHz " + (l.tx5 === "-" ? t("u-off") : l.tx5 + " dBm") }));
-      var tags = el("div", { "class": "tags" });
-      if (isSD(l)) tags.appendChild(el("span", { "class": "tag", text: t("tag-sd") }));
-      if ((l.needs || []).length) tags.appendChild(el("span", { "class": "tag warn", text: t("tag-key") }));
-      if (l.home) tags.appendChild(el("span", { "class": "tag", text: t("tag-home") }));
-      if (l.ui) tags.appendChild(el("span", { "class": "tag", text: t("tag-web") }));
-      body.appendChild(tags);
-    }
-    box.appendChild(el("div", { "class": "line" + (l.ok ? "" : " cant") }, [cb, body]));
+// The stations to build: what each does, its power, what to know, and a button to take it out
+function tagsOf(l){
+  var tags = el("div", { "class": "tags" });
+  if (isSD(l)) tags.appendChild(el("span", { "class": "tag", text: t("tag-sd") }));
+  if ((l.needs || []).length) tags.appendChild(el("span", { "class": "tag warn", text: t("tag-key") }));
+  if (l.home) tags.appendChild(el("span", { "class": "tag", text: t("tag-home") }));
+  if (l.ui) tags.appendChild(el("span", { "class": "tag", text: t("tag-web") }));
+  return tags;
+}
+function powerText(x){
+  return t("power") + " " + t("b24") + " " + (x.tx2 === "-" ? t("u-off") : x.tx2 + " dBm") + " · 5 GHz " + (x.tx5 === "-" ? t("u-off") : x.tx5 + " dBm");
+}
+function renderBasket(){
+  var box = clear($("basket")), c = chosen();
+  if (!c.length) { box.appendChild(el("p", { "class": "muted", text: t("basket-0") })); return; }
+  c.forEach(function(l){
+    var body = el("div", {}, [
+      el("h3", {}, [el("span", { text: roleName(l.role, l.spec) }), el("span", { "class": "muted", text: t("on-dev") + " " + devName(l.profile) })]),
+      el("div", { "class": "dev" }, [l.profile + "  ", el("span", { "class": "small", text: l.target })])]);
+    if (!l.spec && T["what-" + l.role]) body.appendChild(el("p", { "class": "small muted", text: t("what-" + l.role) }));
+    body.appendChild(ifTable(l));
+    body.appendChild(el("p", { "class": "small muted", text: powerText(l) }));
+    body.appendChild(tagsOf(l));
+    body.appendChild(el("div", { "class": "actions" }, [el("button", { "class": "btn", type: "button", text: t("remove"), onclick: function(){
+      fromBasket(l); render(); } })]));
+    box.appendChild(el("div", { "class": "line" }, [el("span"), body]));
   });
 }
 
@@ -942,7 +1048,7 @@ function renderSummary(){
   if (!c.length) return;
   var card = el("div", { "class": "card" }, [el("h3", { text: t("sum-h") })]);
   var ul = el("ul");
-  c.forEach(function(l){ ul.appendChild(el("li", {}, [roleName(l.role, l.spec) + " · ", el("code", { text: l.profile })])); });
+  c.forEach(function(l){ ul.appendChild(el("li", {}, [roleName(l.role, l.spec) + " " + t("on-dev") + " " + devName(l.profile) + " · ", el("code", { text: l.profile })])); });
   card.appendChild(ul);
   b.forEach(function(x){ card.appendChild(el("p", { "class": "note danger" , text: x })); });
   if (c.some(function(l){ return l.home; }) && S.approvers === "missing") card.appendChild(el("p", { "class": "note", text: t("warn-appr") }));
@@ -995,15 +1101,127 @@ function setKey(which, how, value, replace){
     refresh().then(function(){ msg("key-msg-" + which, r.ok ? t("saved") : refusal(r), !r.ok); });
   });
 }
-function setApprovers(text){
-  call("/api/approvers", { text: text }).then(function(r){
-    msg("appr-msg", r.ok ? t("saved") : T["err-appr-" + r.code] ? t("err-appr-" + r.code) : refusal(r), !r.ok);
-    if (r.ok) $("appr-text").value = "";
+
+// A new SSH key: made by build.sh with ssh-keygen; the passphrase goes there once, on stdin
+$("admin-new-open").addEventListener("click", function(){
+  $("admin-new-open").hidden = true;
+  if (S && S.container) { $("admin-new-c").hidden = false; return; }
+  $("admin-new").hidden = false;
+  msg("admin-new-msg", "");
+  $("pp1").focus();
+});
+$("admin-new-cancel").addEventListener("click", function(){
+  $("pp1").value = $("pp2").value = "";
+  $("admin-new").hidden = true;
+  $("admin-new-open").hidden = false;
+});
+$("admin-new-go").addEventListener("click", function(){
+  var a = $("pp1").value, b = $("pp2").value;
+  if (a.length < 10) { msg("admin-new-msg", t("pp-short"), true); return; }
+  if (a !== b) { msg("admin-new-msg", t("pp-differ"), true); return; }
+  msg("admin-new-msg", t("making"));
+  $("admin-new-go").disabled = true;
+  call("/api/ssh-key-new", { passphrase: a }).then(function(r){
+    $("admin-new-go").disabled = false;
+    if (!r.ok) { msg("admin-new-msg", refusal(r), true); return; }
+    $("pp1").value = $("pp2").value = "";
+    $("admin-new").hidden = true;
+    $("admin-new-open").hidden = false;
+    made = r;
     return refresh();
-  });
+  }, function(){ $("admin-new-go").disabled = false; });
+});
+function renderMade(){
+  var box = $("admin-made");
+  box.hidden = !made;
+  if (!made) return;
+  clear(box);
+  var f = made.made || "";
+  box.appendChild(el("p", {}, [el("strong", { text: t("made-h") })]));
+  box.appendChild(el("ul", {}, [el("li", {}, [el("code", { text: f }), " · " + t("made-priv")]),
+                                el("li", {}, [el("code", { text: f + ".pub" }), " · " + t("made-pub")])]));
+  box.appendChild(el("p", { "class": "small", text: t("made-use") }));
+  var cmd = /\/id_ed25519$/.test(f) ? "ssh root@<station>" : "ssh -i " + f + " root@<station>";
+  box.appendChild(el("div", { "class": "code" }, [el("code", { text: cmd }), el("button", { type: "button", "data-copy": "", text: t("copy") })]));
 }
-$("appr-save").addEventListener("click", function(){ setApprovers($("appr-text").value); });
-$("appr-none").addEventListener("click", function(){ setApprovers(""); });
+// In the container: the key is made on the person's computer, with the line for their system
+function renderAdminC(){
+  var win = (S.hostdir || "").indexOf("\\") >= 0;
+  var box = clear($("admin-new-c"));
+  box.appendChild(el("h3", { text: t("admin-new") }));
+  var p = el("p", { "class": "small" });
+  p.innerHTML = tf("admin-new-c", { where: win ? "PowerShell" : t("where-mac") });        // our own words only
+  box.appendChild(p);
+  var line = win ? "ssh-keygen -t ed25519 -C sparrows-admin -f $HOME\\.ssh\\sparrows_ed25519"
+                 : "ssh-keygen -t ed25519 -C sparrows-admin -f ~/.ssh/sparrows_ed25519";
+  box.appendChild(el("div", { "class": "code" }, [el("code", { text: line }), el("button", { type: "button", "data-copy": "", text: t("copy") })]));
+  box.appendChild(el("p", { "class": "small muted", text: t("admin-new-c2") }));
+}
+
+// The approvers: each key with where it comes from, this computer as one, someone else's key
+function loadApprovers(){
+  return call("/api/approvers", {}).then(function(r){ if (r.ok) appr = r; renderAppr(); });
+}
+function short(k){ return k.length > 20 ? k.slice(0, 8) + "…" + k.slice(-8) : k; }
+function apprDone(r){
+  msg("appr-msg", r.ok ? t("saved") : T["err-appr-" + r.code] ? t("err-appr-" + r.code) : refusal(r), !r.ok);
+  return refresh().then(loadApprovers);
+}
+function renderAppr(){
+  if (!S) return;
+  var a = S.approvers;
+  var home = chosen().some(function(l){ return l.home; });
+  if (a === "missing") setPill("st-appr", home ? "todo" : "opt", home ? t("todo") : t("optional"));
+  else if (a === "bad") setPill("st-appr", "bad", t("problem"));
+  else setPill("st-appr", "ok", +a ? tf("appr-n", { n: a }) : t("appr-zero"));
+  var box = clear($("appr-list")), me = clear($("appr-me"));
+  if (!appr) return;
+  if (appr.list.length) {
+    box.appendChild(el("p", { text: t("appr-list-h") }));
+    var tb = el("tbody");
+    appr.list.forEach(function(x){
+      var from = !x.ok ? t("appr-bad") : x.mine ? t("appr-this") + (x.note && x.note !== "this computer" ? " · " + x.note : "") : x.note || t("appr-nonote");
+      tb.appendChild(el("tr", {}, [el("td", { "class": "mono", title: x.key, text: short(x.key) }), el("td", { text: from }),
+        el("td", {}, [el("button", { "class": "btn", type: "button", text: t("remove"), onclick: function(){
+          if (confirm(t("appr-remove-confirm"))) call("/api/approver-remove", { key: x.key }).then(apprDone); } })])]));
+    });
+    box.appendChild(el("div", { "class": "tw" }, [el("table", {}, [el("thead", {}, [el("tr", {}, [el("th", { text: t("appr-key") }), el("th", { text: t("appr-from") }), el("th")])]), tb])]));
+  } else {
+    box.appendChild(el("p", { text: appr.exists ? t("appr-empty") : t("appr-notyet") }));
+  }
+  $("appr-file").hidden = false;
+  $("appr-file").querySelector("code").textContent = S.container ? hostPath("keys/approvers.txt") : appr.file || "";
+  $("appr-none-row").hidden = appr.exists;
+  // This computer as an approver
+  var mine = appr.mine || "none", key = /^[0-9a-f]{128}$/.test(mine);
+  var listed = key && appr.list.some(function(x){ return x.key === mine; });
+  if (appr.tool === "container") { me.appendChild(el("p", { "class": "note", text: t("appr-me-c") })); return; }
+  if (key) {
+    me.appendChild(el("p", {}, [t("appr-me-is") + " ", el("code", { title: mine, text: short(mine) }), listed ? " " : "", listed ? pill("ok", t("appr-me-in")) : ""]));
+    me.appendChild(el("p", { "class": "small muted" }, [t("on-computer") + " ", el("code", { text: appr.identity || "" })]));
+  } else if (mine === "unknown") me.appendChild(el("p", { text: t("appr-me-unknown") }));
+  if (appr.tool === "no-rns") {
+    me.appendChild(el("p", { text: t("appr-me-norns") }));
+    me.appendChild(el("div", { "class": "code" }, [el("code", { text: "python3 -m pip install rns==" + (appr.rns || "1.6.1") }), el("button", { type: "button", "data-copy": "", text: t("copy") })]));
+    me.appendChild(el("p", { "class": "small muted", text: t("appr-me-pep") }));
+    me.appendChild(el("div", { "class": "actions" }, [el("button", { "class": "btn", type: "button", text: t("check-again"), onclick: loadApprovers })]));
+    return;
+  }
+  var acts = el("div", { "class": "actions" });
+  var make = function(fresh){ msg("appr-msg", ""); return call("/api/approver-make", fresh ? { "new": true } : {}).then(apprDone); };
+  if (mine === "none") acts.appendChild(el("button", { "class": "btn", type: "button", text: t("appr-me-make"), onclick: function(){ make(false); } }));
+  if (key && !listed) acts.appendChild(el("button", { "class": "btn", type: "button", text: t("appr-me-add"), onclick: function(){ make(false); } }));
+  if (key || mine === "unknown") acts.appendChild(el("button", { "class": "btn danger", type: "button", text: t("appr-me-new"), onclick: function(){
+    if (confirm(t("appr-me-new-confirm"))) make(true); } }));
+  me.appendChild(acts);
+}
+$("appr-add").addEventListener("click", function(){
+  call("/api/approver-add", { key: $("appr-key").value, note: $("appr-note").value }).then(function(r){
+    if (r.ok) { $("appr-key").value = ""; $("appr-note").value = ""; }
+    return apprDone(r);
+  });
+});
+$("appr-none").addEventListener("click", function(){ call("/api/approvers-none", {}).then(apprDone); });
 document.addEventListener("click", function(e){
   var b = e.target.closest("[data-act=refresh]");
   if (b) refresh();
@@ -1018,23 +1236,110 @@ function copy(btn){
   if (navigator.clipboard) navigator.clipboard.writeText(code.textContent).then(done, function(){});
 }
 
-// ------------------------------------------------------------------ step 2: add a device
-var ROLE_CHOICES = ["perch", "feeder", "hedge", "tree", "nest", "tree+feeder", "nest+feeder", "manual"];
-function renderAddRoles(){
-  var box = clear($("add-roles"));
-  ROLE_CHOICES.forEach(function(r){
-    var input = el("input", { type: "radio", name: "add-role", value: r });
-    input.checked = add.manual ? r === "manual" : add.role === r;
-    input.addEventListener("change", function(){
-      add.manual = r === "manual";
-      if (!add.manual) add.role = r;
-      $("add-manual").hidden = !add.manual;
-      check();
-    });
-    var name = r === "manual" ? t("role-manual") : roleName(r);
-    var what = r === "manual" ? t("what-manual") : r.split("+").map(function(x){ return t("what-" + x); }).join(" + ");
-    box.appendChild(el("label", { "class": "radio" }, [input, el("span", {}, [el("strong", { text: name }), el("span", { "class": "what", text: what })])]));
+// ------------------------------------------------------------------ step 2: a device, then what it does
+var ROLE_CHOICES = ["feeder", "hedge", "perch", "tree", "nest", "tree+feeder", "nest+feeder"];
+function roomy(d){ return /^(bcm27xx|x86|rockchip|sunxi|armsr)\//.test(d.target) || /rpi|raspberry/i.test(d.profile); }
+
+function find(){
+  var w = $("dev-words").value.trim();
+  if (!w) return;
+  msg("dev-msg", t("searching"));
+  clear($("dev-found"));
+  call("/api/find", { words: w, ver: $("ver").value.trim() }).then(function(r){
+    if (!r.ok) { msg("dev-msg", refusal(r) || t("hint-net"), true); return; }
+    dev.found = r.found;
+    dev.nolist = r.nolist;
+    renderFound();
   });
+}
+function renderFound(){
+  var box = clear($("dev-found"));
+  if (!dev.found) return;
+  var n = dev.found.length;
+  msg("dev-msg", (n > 79 ? t("found-more") : n ? tf("found-n", { n: n }) : t("found-0")) + (dev.nolist ? " " + t("dev-nolist") : ""), !n);
+  dev.found.forEach(function(d){
+    var input = el("input", { type: "radio", name: "dev-pick" });
+    input.checked = !!(dev.pick && dev.pick.profile === d.profile && dev.pick.name === d.name);
+    input.addEventListener("change", function(){ pick(d); });
+    var what = el("span", { "class": "what" }, [el("code", { text: d.profile }), " · " + d.target + " · ", d.known ? t("dev-known") : t("dev-openwrt")]);
+    var kids = [el("strong", { text: d.name }), what];
+    if (d.see) kids.push(el("span", { "class": "what", style: "color:var(--onramp)", text: tf("dev-see", { n: d.see }) }));
+    var head = d.known ? [el("span", { "class": "st ok", text: "Sparrows" })] : [];
+    box.appendChild(el("label", { "class": "radio" }, [input, el("span", {}, kids.concat(head.length ? [el("span", { "class": "tags" }, head)] : []))]));
+  });
+}
+$("dev-find").addEventListener("click", find);
+$("dev-words").addEventListener("keydown", function(e){ if (e.key === "Enter") { e.preventDefault(); find(); } });
+
+// A device picked: what it can be, from build.sh. After an add, the same device is read again and the
+// add's result stays shown
+function pick(d, added){
+  dev.pick = d; dev.roles = null; dev.role = null; dev.manual = false;
+  if (d.known || d.name !== d.profile) { names[d.profile] = d.name; keep("names", names); }
+  jobMsg("reading-dev");
+  if (!added && !(JOB && JOB.running)) clear($("job-add"));
+  renderJob();
+  call("/api/roles", { target: d.target, profile: d.profile }).then(function(r){
+    if (dev.pick !== d) return;
+    jobMsg(!r.ok ? refusal(r) : added ? "job-added" : "", !r.ok);
+    dev.roles = r.ok ? r : null;
+    renderJob();
+    if (!added) $("job").scrollIntoView({ block: "start", behavior: "smooth" });
+  });
+}
+// The message under "What will it do?": a word of T (said again in the new language), or the server's
+function jobMsg(m, bad){ dev.msg = m; dev.msgBad = !!bad; msg("job-msg", T[m] ? t(m) : m, bad); }
+function roleOf(name){ return dev.roles && dev.roles.roles.filter(function(x){ return x.role === name; })[0]; }
+function renderJob(){
+  $("job").hidden = !dev.pick;
+  if (!dev.pick) return;
+  $("job-dev").textContent = "· " + dev.pick.name;
+  msg("job-msg", T[dev.msg] ? t(dev.msg) : dev.msg || "", dev.msgBad);
+  $("job-unknown").hidden = dev.pick.known;
+  var box = clear($("job-roles")), cant = clear($("job-cant-list"));
+  $("job-cant").hidden = true;
+  $("job-rest").hidden = !(dev.role || dev.manual);
+  $("add-manual").hidden = !dev.manual;
+  if (!dev.roles) return;
+  var bad = 0;
+  ROLE_CHOICES.forEach(function(name){
+    var r = roleOf(name);
+    if (!r) return;
+    if (!r.ok) {
+      bad++;
+      var why = T[r.code] ? t(r.code) : r.code === "target" ? t("need-target") : r.why;
+      cant.appendChild(el("li", {}, [el("strong", { text: roleName(name) }), ": " + why]));
+      return;
+    }
+    var input = el("input", { type: "radio", name: "job-role" });
+    input.checked = !dev.manual && dev.role === name;
+    input.addEventListener("change", function(){ choose(name); });
+    var kids = [el("strong", { text: roleName(name) }), el("span", { "class": "what", text: name.split("+").map(function(x){ return t("what-" + x); }).join(" + ") })];
+    if (r.reticulum && !r.home && !roomy(dev.pick)) kids.push(el("span", { "class": "what", style: "color:var(--onramp)", text: t("job-room") }));
+    box.appendChild(el("label", { "class": "radio" }, [input, el("span", {}, kids)]));
+  });
+  // A device no role fits: the use of each port and radio, by hand
+  var m = el("input", { type: "radio", name: "job-role" });
+  m.checked = dev.manual;
+  m.addEventListener("change", function(){ choose(null); });
+  box.appendChild(el("label", { "class": "radio" }, [m, el("span", {}, [el("strong", { text: t("role-manual") }), el("span", { "class": "what", text: t("what-manual") })])]));
+  if (bad) { $("job-cant").hidden = false; $("job-cant").querySelector("summary").textContent = tf("job-cant-h", { n: bad }); }
+  if (dev.manual) fillManual();
+}
+// A role chosen (null: by hand): the powers it gets, then what it will do
+function choose(name){
+  dev.manual = name === null;
+  dev.role = name;
+  var r = name ? roleOf(name) : null;
+  $("add-tx2").value = r ? r.tx2 : dev.roles.tx2;
+  $("add-tx5").value = r ? r.tx5 : dev.roles.tx5;
+  $("add-ui").checked = !!dev.roles.ui;
+  $("job-power-known").hidden = !(r && r.n);
+  $("job-more").hidden = !!(r && r.n);              // a line already there keeps what it says of the device
+  $("add-go-what").hidden = !!(r && r.n);
+  jobMsg("");
+  renderJob();
+  check();
 }
 function fillManual(){
   function opts(id, list){
@@ -1050,30 +1355,40 @@ function fillManual(){
   opts("m-s", [["-", t("s-none")], ["reticulum", "reticulum · " + t("s-reticulum")], ["nest", t("s-nest")]]);
 }
 function addLine(){
-  if (!add.pick) return null;
-  var b = { target: add.pick.target, profile: add.pick.profile, tx2: $("add-tx2").value.trim(), tx5: $("add-tx5").value.trim(),
+  if (!dev.pick || !(dev.role || dev.manual)) return null;
+  var b = { target: dev.pick.target, profile: dev.pick.profile, tx2: $("add-tx2").value.trim(), tx5: $("add-tx5").value.trim(),
             ui: $("add-ui").checked, ver: $("ver").value.trim() };
-  if (add.manual) {
+  if (dev.manual) {
     b.role = $("m-name").value.trim();
     b.spec = "uses=" + [$("m-ports").value, $("m-u2").value, $("m-u5").value, $("m-s").value].join(",");
-  } else b.role = add.role;
+  } else {
+    b.role = dev.role;
+    var r = roleOf(dev.role);
+    if (r && r.n) b.ui = !!dev.roles.ui;
+  }
   return b;
 }
+// What it will do with these powers, checked by build.sh as the build checks it
 function check(){
-  clearTimeout(add.timer);
-  add.timer = setTimeout(function(){
+  clearTimeout(dev.timer);
+  dev.timer = setTimeout(function(){
     var b = addLine(), box = clear($("add-preview"));
     $("add-go").disabled = true;
     box.hidden = true;
+    dev.last = null;
     if (!b) return;
     call("/api/check", b).then(function(r){
       clear(box);
       box.hidden = false;
       if (r.ok) {
+        dev.last = { body: b, exists: !!r.exists };
         box.appendChild(el("p", { text: t("add-preview") }));
         box.appendChild(ifTable(r));
-        if (r.exists) box.appendChild(el("p", { "class": "note", text: t("add-exists") }));
-        $("add-go").disabled = !!r.exists || !!(JOB && JOB.running);
+        var x = { target: b.target, profile: b.profile, ui: b.ui, needs: [], home: false };
+        var role = dev.manual ? null : roleOf(dev.role);
+        if (role) { x.needs = role.needs; x.home = role.home; }
+        box.appendChild(tagsOf(x));
+        $("add-go").disabled = !!(JOB && JOB.running);
       } else {
         box.appendChild(el("p", {}, [el("strong", { text: t("add-cant") + " " }), r.form ? t("add-form") : r.why || "?"]));
       }
@@ -1082,30 +1397,26 @@ function check(){
 }
 ["add-tx2", "add-tx5", "m-name"].forEach(function(id){ $(id).addEventListener("input", check); });
 ["add-ui", "m-ports", "m-u2", "m-u5", "m-s"].forEach(function(id){ $(id).addEventListener("change", check); });
-function find(){
-  var w = $("add-words").value.trim();
-  if (!w) return;
-  msg("add-find-msg", t("searching"));
-  clear($("add-found"));
-  call("/api/find", { words: w, ver: $("ver").value.trim() }).then(function(r){
-    if (!r.ok) { msg("add-find-msg", refusal(r) || t("hint-net"), true); return; }
-    add.found = r.found;
-    msg("add-find-msg", r.more ? t("found-more") : r.found.length ? tf("found-n", { n: r.found.length }) : t("found-0"), !r.found.length);
-    var box = $("add-found");
-    r.found.forEach(function(d, i){
-      var input = el("input", { type: "radio", name: "add-dev", value: String(i) });
-      input.addEventListener("change", function(){ add.pick = d; $("add-form").hidden = false; renderAddRoles(); fillManual(); check(); });
-      box.appendChild(el("label", { "class": "radio" }, [input, el("span", {}, [el("strong", { text: d.name }),
-        el("span", { "class": "what" }, [el("code", { text: d.profile }), " · " + d.target])])]));
-    });
-  });
-}
-$("add-find").addEventListener("click", find);
-$("add-words").addEventListener("keydown", function(e){ if (e.key === "Enter") find(); });
+
+// Into the stations to build: a line of profiles.txt already there (its power changed if asked), or a
+// new line, added by build.sh after it checked that OpenWrt can build it
 $("add-go").addEventListener("click", function(){
   var b = addLine();
-  if (!b) return;
-  call("/api/add", b).then(function(r){ if (r.ok) { lastAdd = b; follow(); } else alert(refusal(r)); });
+  if (!b || !dev.last) return;
+  var role = dev.manual ? null : roleOf(dev.role);
+  var done = function(){ toBasket(b.role, b.profile); jobMsg("job-added"); return refresh(); };
+  if (role && role.n) {
+    if (b.tx2 === role.tx2 && b.tx5 === role.tx5) { done(); return; }
+    call("/api/set-power", { role: b.role, profile: b.profile, tx2: b.tx2, tx5: b.tx5 }).then(function(r){
+      if (!r.ok) { jobMsg(refusal(r), true); return; }
+      role.tx2 = b.tx2; role.tx5 = b.tx5;
+      done();
+    });
+    return;
+  }
+  if (dev.last.exists) { done(); return; }
+  jobMsg("");
+  call("/api/add", b).then(function(r){ if (r.ok) { lastAdd = b; follow(); } else jobMsg(refusal(r), true); });
 });
 var lastAdd = null;
 
@@ -1367,11 +1678,10 @@ function endWords(ok){
 }
 function jobEnded(){
   if (JOB.kind === "add" && JOB.code === 0) {
-    refresh().then(function(){
-      // tick the line just added (the last one with that role and profile)
-      if (lastAdd) S.lines.forEach(function(l){ if (l.ok && l.role === lastAdd.role && l.profile === lastAdd.profile) sel[l.n] = true; });
-      render();
-    });
+    // the line just added goes into the stations to build; what the device can be is read again
+    if (lastAdd) toBasket(lastAdd.role, lastAdd.profile);
+    lastAdd = null;
+    refresh().then(function(){ if (dev.pick) pick(dev.pick, true); });
     return;
   }
   if (JOB.kind === "build") { refresh().then(sdImages); return; }
@@ -1417,7 +1727,8 @@ function setLang(l, save){
   $("langs").querySelectorAll("button").forEach(function(b){ b.setAttribute("aria-pressed", String(b.dataset.lang === l)); });
   if (save) { try { localStorage.setItem("sparrows-builder-lang", l); } catch (e) {} }
   render();
-  if (add.pick) { renderAddRoles(); fillManual(); check(); }
+  renderFound();
+  if (dev.pick) { renderJob(); check(); }
   if (JOB && JOB.kind) drawJob(true);
 }
 ORDER.forEach(function(code){
@@ -1435,7 +1746,7 @@ if (!start) (navigator.languages || [navigator.language || "en"]).some(function(
 setLang(start || "en", false);
 
 if (!KEY) { $("nokey").hidden = false; return; }
-refresh().then(sdImages).then(function(){ if (S && S.job) follow(); }).catch(function(){});
+refresh().then(sdImages).then(function(){ if (S && S.job) follow(); }).then(loadApprovers).catch(function(){});
 })();
 </script>
 </body>

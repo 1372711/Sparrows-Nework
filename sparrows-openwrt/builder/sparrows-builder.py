@@ -13,8 +13,8 @@ Safety (the Sparrows Tao, "Security audit"):
   in the same browser can't drive it.
 - The Host header must be this address, so a web page can't reach it under a name of its own (DNS
   rebinding), and an Origin header, when there is one, must be this address too.
-- Secrets (a radio key, an admin key, the sudo password) go to build.sh on stdin, or to sudo through its
-  askpass helper: never on a command line, never in the log, never written by this server.
+- Secrets (a radio key, an SSH key's passphrase, the sudo password) go to build.sh on stdin, or to sudo
+  through its askpass helper: never on a command line, never in the log, never written by this server.
 
 In the builder's container (--container, for Windows and macOS: Containerfile, build-windows.cmd,
 build-mac.command), it listens inside the container, and the launcher publishes that port on the
@@ -110,6 +110,8 @@ def state():
             st["approvers"] = f[1]
         elif k == "missing":
             st["missing"] = f[1].split() if len(f) > 1 else []
+        elif k == "devname" and len(f) > 2:
+            st.setdefault("devnames", {})[f[1]] = f[2]
         elif k == "gituser" and len(f) > 2:
             st["gituser"] = {"name": f[1], "email": f[2]}
         elif k == "line" and len(f) >= 11:
@@ -414,7 +416,7 @@ class Handler(BaseHTTPRequestHandler):
         if not fn:
             return self._send(404, {"error": "unknown"})
         changes = name not in ("post_askpass", "post_password", "post_stop", "post_check", "post_find",
-                               "post_open", "post_sd_images", "post_sd_disks")
+                               "post_roles", "post_approvers", "post_open", "post_sd_images", "post_sd_disks")
         if changes and busy():
             return self._send(409, {"error": "busy"})
         return fn(body)
@@ -451,9 +453,50 @@ class Handler(BaseHTTPRequestHandler):
         args = ["set-key", which, how] + (["replace"] if b.get("replace") is True else [])
         self._answer(*api(args, str(b.get("value") or "") + "\n" if how == "given" else ""))
 
+    # A new SSH key for the admin, in ~/.ssh, its public half put in the images. The passphrase goes to
+    # build.sh on stdin, and from there to ssh-keygen on its stdin
+    def post_ssh_key_new(self, b):
+        pw = b.get("passphrase")
+        if not isinstance(pw, str) or not 10 <= len(pw) <= 512 or any(ord(c) < 32 or ord(c) == 127 for c in pw):
+            return self._answer(False, "", "passphrase", "at least 10 characters, one line")
+        ok, out, code, words = api(["make-ssh-key"], pw + "\n")
+        r = {"ok": ok, "code": None if ok else code, "error": None if ok else words}
+        for row in out.splitlines():
+            f = row.split("\t")
+            if len(f) == 2 and f[0] in ("made", "added"):
+                r[f[0]] = home_short(f[1]) if f[0] == "made" else f[1]
+        self._send(200, r)
+
+    # The approvers: the list, with where each key comes from, and this computer's own key
     def post_approvers(self, b):
-        keys = str(b.get("text") or "")
-        self._answer(*api(["set-approvers"], keys + "\n"))
+        ok, out, code, words = api(["approvers"], timeout=60)
+        r = {"ok": ok, "list": [], "error": None if ok else words}
+        for row in out.splitlines():
+            f = row.split("\t")
+            if f[0] in ("file", "mine", "tool", "rns", "exists") and len(f) > 1:
+                r[f[0]] = f[1]
+            elif f[0] == "appr" and len(f) >= 5:
+                r["list"].append({"key": f[1], "note": f[2], "mine": f[3] == "1", "ok": f[4] == "ok"})
+        r["exists"] = r.get("exists") == "1"
+        r["identity"] = home_short(str(Path.home() / ".sparrows-approver" / "identity"))
+        self._send(200, r)
+
+    def post_approver_add(self, b):
+        key = re.sub(r"\s", "", str(b.get("key") or ""))[:400]
+        note = re.sub(r"[\x00-\x1f\x7f]", " ", str(b.get("note") or ""))[:60]
+        self._answer(*api(["add-approver"], key + "\n" + note + "\n"))
+
+    def post_approver_remove(self, b):
+        key = str(b.get("key") or "")
+        if not re.match(r"^[0-9a-fA-F]{1,128}$", key):
+            return self._answer(False, "", "not-a-key", "not a key")
+        self._answer(*api(["remove-approver", key]))
+
+    def post_approvers_none(self, b):
+        self._answer(*api(["no-approvers"]))
+
+    def post_approver_make(self, b):
+        self._answer(*api(["make-approver"] + (["new"] if b.get("new") is True else []), timeout=120))
 
     def post_check(self, b):
         args = line_args(b)
@@ -476,13 +519,46 @@ class Handler(BaseHTTPRequestHandler):
         if not words:
             return self._send(200, {"ok": True, "found": []})
         ok, out, code, err = api(["find"] + words.split(), timeout=180, extra=ver_env(b))
-        found = []
+        found, nolist = [], False
         for row in out.splitlines():
             f = row.split("\t")
-            if len(f) == 3:
-                found.append({"target": f[0], "profile": f[1], "name": f[2]})
-        self._send(200, {"ok": ok, "found": found[:80], "more": len(found) > 80, "code": None if ok else code,
-                         "error": None if ok else err})
+            if f[0] == "nolist":
+                nolist = True
+            elif f[0] in ("known", "openwrt") and len(f) >= 4:
+                found.append({"known": f[0] == "known", "target": f[1], "profile": f[2], "name": f[3],
+                              "see": f[4] if len(f) > 4 and f[4] != "-" else ""})
+        self._send(200, {"ok": ok, "found": found[:80], "more": len(found) > 80, "nolist": nolist,
+                         "code": None if ok else code, "error": None if ok else err})
+
+    # What a device can be: each role, with its powers and what each port and radio does, or why not
+    def post_roles(self, b):
+        target, profile = str(b.get("target") or ""), str(b.get("profile") or "")
+        if not (RE_TARGET.match(target) and RE_PROFILE.match(profile)):
+            return self._send(200, {"ok": False, "error": "device"})
+        ok, out, code, words = api(["roles", target, profile])
+        r = {"ok": ok, "roles": [], "error": None if ok else words}
+        for row in out.splitlines():
+            f = row.split("\t")
+            if f[0] == "device" and len(f) >= 4:
+                r.update({"tx2": f[1], "tx5": f[2], "ui": f[3] == "ui"})
+            elif f[0] == "role" and len(f) >= 9 and f[2] == "ok":
+                ports, u2, u5, rns, nest = (f[5].split("|") + [""] * 5)[:5]
+                r["roles"].append({"role": f[1], "ok": True, "tx2": f[3], "tx5": f[4], "ports": ports,
+                                   "u2": [] if u2 == "off" else u2.split(), "u5": [] if u5 == "off" else u5.split(),
+                                   "reticulum": rns == "1", "nest": nest == "1",
+                                   "needs": [] if f[6] == "-" else f[6].split(), "home": f[7] == "1",
+                                   "n": None if f[8] == "-" else int(f[8])})
+            elif f[0] == "role" and len(f) >= 5 and f[2] == "bad":
+                r["roles"].append({"role": f[1], "ok": False, "code": f[3], "why": f[4]})
+        self._send(200, r)
+
+    # The radio power of a line of profiles.txt
+    def post_set_power(self, b):
+        role, profile = str(b.get("role") or ""), str(b.get("profile") or "")
+        tx2, tx5 = str(b.get("tx2") or ""), str(b.get("tx5") or "")
+        if not (RE_ROLE.match(role) and RE_PROFILE.match(profile) and RE_TX.match(tx2) and RE_TX.match(tx5)):
+            return self._answer(False, "", "form", "not a power")
+        self._answer(*api(["set-power", role, profile, tx2, tx5]))
 
     def post_add(self, b):
         args = line_args(b)
@@ -588,6 +664,12 @@ def line_args(b):
             and RE_TX.match(tx2) and RE_TX.match(tx5)) or (spec and not RE_USES.match(spec)):
         return None
     return [role, target, profile, tx2, tx5, "ui" if b.get("ui") is True else "-"] + ([spec] if spec else [])
+
+
+def home_short(p):
+    """A path in the home folder, as ~/... (what the person knows it as)"""
+    h = str(Path.home())
+    return "~" + p[len(h):] if p == h or p.startswith(h + "/") else p
 
 
 def file_size(p):
