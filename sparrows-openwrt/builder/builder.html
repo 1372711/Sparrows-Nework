@@ -508,10 +508,14 @@ var T = {
   "appr-me-unknown": ["This computer has an approver identity, but without Reticulum its key can't be read here.", "Cet ordinateur a une identité d'approbateur, mais sans Reticulum sa clé ne peut pas être lue ici.", "Este ordenador tiene una identidad de aprobador, pero sin Reticulum su clave no se puede leer aquí."],
   "appr-me-c": ["The builder runs in a container here: an identity made in it would be lost when it closes. Make it on the approver's laptop or phone instead (below).", "Ici l'atelier tourne dans un conteneur : une identité créée dedans serait perdue à sa fermeture. Créez-la plutôt sur le portable ou le téléphone de l'approbateur (ci-dessous).", "Aquí el taller funciona en un contenedor: una identidad creada en él se perdería al cerrarlo. Créela en el portátil o el teléfono del aprobador (abajo)."],
   "appr-other-h": ["Someone else's approver key", "La clé d'approbateur de quelqu'un d'autre", "La clave de aprobador de otra persona"],
-  "appr-other-what": ["On their laptop or their phone (Termux), they install the approver's tool and run <code>sparrows-approve id</code> (handbook, “Locked /home”). It prints a line of 128 characters, 0 to 9 and a to f: paste it here.",
-                      "Sur son portable ou son téléphone (Termux), la personne installe l'outil de l'approbateur et lance <code>sparrows-approve id</code> (manuel, « /home verrouillé »). Il affiche une ligne de 128 caractères, de 0 à 9 et de a à f : collez-la ici.",
-                      "En su portátil o su teléfono (Termux), la persona instala la herramienta del aprobador y lanza <code>sparrows-approve id</code> (manual, «/home cerrado»). Muestra una línea de 128 caracteres, de 0 a 9 y de a a f: péguela aquí."],
-  "appr-key-ph": ["their key: 128 characters", "sa clé : 128 caractères", "su clave: 128 caracteres"],
+  "appr-other-what": ["On their laptop or their phone (Termux), they install the approver's tool and run <code>sparrows-approve id</code> (handbook, “Locked /home”). It prints one long line: 128 characters (0 to 9, a to f), then <code>pq1:</code> and their post-quantum key. Paste all of it here.",
+                      "Sur son portable ou son téléphone (Termux), la personne installe l'outil de l'approbateur et lance <code>sparrows-approve id</code> (manuel, « /home verrouillé »). Il affiche une longue ligne : 128 caractères (de 0 à 9, de a à f), puis <code>pq1:</code> et sa clé post-quantique. Collez-la ici en entier.",
+                      "En su portátil o su teléfono (Termux), la persona instala la herramienta del aprobador y lanza <code>sparrows-approve id</code> (manual, «/home cerrado»). Muestra una línea larga: 128 caracteres (de 0 a 9, de a a f), luego <code>pq1:</code> y su clave poscuántica. Péguela aquí entera."],
+  "appr-key-ph": ["their line, all of it", "sa ligne, en entier", "su línea, entera"],
+  "appr-pq": ["post-quantum", "post-quantique", "poscuántica"],
+  "appr-nopq": ["Reticulum's keys only: not post-quantum. Their new line (sparrows-approve id, cryptography 49 or newer) replaces it.", "Clés de Reticulum seulement : pas post-quantique. Leur nouvelle ligne (sparrows-approve id, cryptography 49 ou plus récent) la remplace.", "Solo claves de Reticulum: no poscuántica. Su línea nueva (sparrows-approve id, cryptography 49 o más reciente) la reemplaza."],
+  "appr-me-pq": ["Put its post-quantum key in the list", "Mettre sa clé post-quantique dans la liste", "Poner su clave poscuántica en la lista"],
+  "appr-me-nopq": ["This computer's Python can't make a post-quantum key: its cryptography is older than 49. Install a newer one, then check again:", "Le Python de cet ordinateur ne peut pas créer de clé post-quantique : son cryptography est plus ancien que 49. Installez-en un plus récent, puis vérifiez à nouveau :", "El Python de este ordenador no puede crear una clave poscuántica: su cryptography es anterior a 49. Instale uno más reciente y compruebe otra vez:"],
   "appr-note": ["A note for you: which phone or laptop it is", "Une note pour vous : quel téléphone ou portable c'est", "Una nota para usted: qué teléfono o portátil es"],
   "appr-note-what": ["It stays on this computer, never in the images. No names: “the school laptop”, not a person's name.", "Elle reste sur cet ordinateur, jamais dans les images. Pas de noms : « le portable de l'école », pas le nom d'une personne.", "Se queda en este ordenador, nunca en las imágenes. Sin nombres: «el portátil de la escuela», no el nombre de una persona."],
   "appr-add": ["Add this approver", "Ajouter cet approbateur", "Añadir este aprobador"],
@@ -694,7 +698,7 @@ var T = {
   "err-no-list": ["OpenWrt's list could not be fetched. Connect this computer to the Internet (not the Sparrows Wi-Fi), then try again.", "La liste d'OpenWrt n'a pas pu être récupérée. Connectez cet ordinateur à Internet (pas au Wi-Fi Sparrows), puis réessayez.", "No se pudo descargar la lista de OpenWrt. Conecte este ordenador a Internet (no al Wi-Fi Sparrows) y vuelva a intentarlo."],
   "err-exists": ["That key is already set.", "Cette clé est déjà réglée.", "Esa clave ya está puesta."],
   "err-appr-private-key": ["That is a Sideband identity backup, a private key: nothing was kept. If it went anywhere, make a new identity in Sideband. An approver key comes from sparrows-approve id.", "C'est une sauvegarde d'identité Sideband, une clé privée : rien n'a été gardé. Si elle est partie quelque part, créez une nouvelle identité dans Sideband. Une clé d'approbateur vient de sparrows-approve id.", "Es una copia de identidad de Sideband, una clave privada: no se guardó nada. Si llegó a alguna parte, cree una identidad nueva en Sideband. Una clave de aprobador sale de sparrows-approve id."],
-  "err-appr-not-a-key": ["That is not an approver key (128 characters, 0 to 9 and a to f): nothing was kept.", "Ce n'est pas une clé d'approbateur (128 caractères, de 0 à 9 et de a à f) : rien n'a été gardé.", "Eso no es una clave de aprobador (128 caracteres, de 0 a 9 y de a a f): no se guardó nada."],
+  "err-appr-not-a-key": ["That is not an approver line (sparrows-approve id: 128 characters, 0 to 9 and a to f, then maybe pq1: and a long key): nothing was kept.", "Ce n'est pas une ligne d'approbateur (sparrows-approve id : 128 caractères, de 0 à 9 et de a à f, puis peut-être pq1: et une longue clé) : rien n'a été gardé.", "Eso no es una línea de aprobador (sparrows-approve id: 128 caracteres, de 0 a 9 y de a a f, luego quizá pq1: y una clave larga): no se guardó nada."],
   "err-passphrase": ["The passphrase needs at least 10 characters, on one line.", "La phrase de passe doit avoir au moins 10 caractères, sur une ligne.", "La frase de paso necesita al menos 10 caracteres, en una línea."],
   "err-keygen": ["ssh-keygen could not make the key: nothing was kept. Try again.", "ssh-keygen n'a pas pu créer la clé : rien n'a été gardé. Réessayez.", "ssh-keygen no pudo crear la clave: no se guardó nada. Inténtelo otra vez."],
   "err-no-ssh-keygen": ["ssh-keygen is missing on this computer: sudo apt install openssh-client", "ssh-keygen manque sur cet ordinateur : sudo apt install openssh-client", "Falta ssh-keygen en este ordenador: sudo apt install openssh-client"],
@@ -1181,7 +1185,10 @@ function renderAppr(){
     var tb = el("tbody");
     appr.list.forEach(function(x){
       var from = !x.ok ? t("appr-bad") : x.mine ? t("appr-this") + (x.note && x.note !== "this computer" ? " · " + x.note : "") : x.note || t("appr-nonote");
-      tb.appendChild(el("tr", {}, [el("td", { "class": "mono", title: x.key, text: short(x.key) }), el("td", { text: from }),
+      var kc = el("td", { "class": "mono", title: x.key }, [short(x.key)]);
+      if (x.ok && x.pq) { kc.appendChild(document.createTextNode(" ")); kc.appendChild(pill("ok", t("appr-pq"))); }
+      else if (x.ok) kc.title = x.key + "\n" + t("appr-nopq");
+      tb.appendChild(el("tr", {}, [kc, el("td", { text: from + (x.ok && !x.pq ? " · " + t("appr-nopq") : "") }),
         el("td", {}, [el("button", { "class": "btn", type: "button", text: t("remove"), onclick: function(){
           if (confirm(t("appr-remove-confirm"))) call("/api/approver-remove", { key: x.key }).then(apprDone); } })])]));
     });
@@ -1195,14 +1202,15 @@ function renderAppr(){
   // This computer as an approver
   var mine = appr.mine || "none", key = /^[0-9a-f]{128}$/.test(mine);
   var listed = key && appr.list.some(function(x){ return x.key === mine; });
+  var listedPq = listed && appr.list.some(function(x){ return x.key === mine && x.pq; });
   if (appr.tool === "container") { me.appendChild(el("p", { "class": "note", text: t("appr-me-c") })); return; }
   if (key) {
-    me.appendChild(el("p", {}, [t("appr-me-is") + " ", el("code", { title: mine, text: short(mine) }), listed ? " " : "", listed ? pill("ok", t("appr-me-in")) : ""]));
+    me.appendChild(el("p", {}, [t("appr-me-is") + " ", el("code", { title: mine, text: short(mine) }), appr.minepq ? " " : "", appr.minepq ? pill("ok", t("appr-pq")) : "", listed ? " " : "", listed ? pill("ok", t("appr-me-in")) : ""]));
     me.appendChild(el("p", { "class": "small muted" }, [t("on-computer") + " ", el("code", { text: appr.identity || "" })]));
   } else if (mine === "unknown") me.appendChild(el("p", { text: t("appr-me-unknown") }));
   if (appr.tool === "no-rns") {
     me.appendChild(el("p", { text: t("appr-me-norns") }));
-    me.appendChild(el("div", { "class": "code" }, [el("code", { text: "python3 -m pip install rns==" + (appr.rns || "1.6.1") }), el("button", { type: "button", "data-copy": "", text: t("copy") })]));
+    me.appendChild(el("div", { "class": "code" }, [el("code", { text: "python3 -m pip install rns==" + (appr.rns || "1.6.1") + " \"cryptography>=49\"" }), el("button", { type: "button", "data-copy": "", text: t("copy") })]));
     me.appendChild(el("p", { "class": "small muted", text: t("appr-me-pep") }));
     me.appendChild(el("div", { "class": "actions" }, [el("button", { "class": "btn", type: "button", text: t("check-again"), onclick: loadApprovers })]));
     return;
@@ -1210,7 +1218,13 @@ function renderAppr(){
   var acts = el("div", { "class": "actions" });
   var make = function(fresh){ msg("appr-msg", ""); return call("/api/approver-make", fresh ? { "new": true } : {}).then(apprDone); };
   if (mine === "none") acts.appendChild(el("button", { "class": "btn", type: "button", text: t("appr-me-make"), onclick: function(){ make(false); } }));
+  if (key && !appr.minepq && appr.tool === "ok") {
+    me.appendChild(el("p", { text: t("appr-me-nopq") }));
+    me.appendChild(el("div", { "class": "code" }, [el("code", { text: "python3 -m pip install -U \"cryptography>=49\"" }), el("button", { type: "button", "data-copy": "", text: t("copy") })]));
+    me.appendChild(el("p", { "class": "small muted", text: t("appr-me-pep") }));
+  }
   if (key && !listed) acts.appendChild(el("button", { "class": "btn", type: "button", text: t("appr-me-add"), onclick: function(){ make(false); } }));
+  if (key && listed && appr.minepq && !listedPq) acts.appendChild(el("button", { "class": "btn", type: "button", text: t("appr-me-pq"), onclick: function(){ make(false); } }));
   if (key || mine === "unknown") acts.appendChild(el("button", { "class": "btn danger", type: "button", text: t("appr-me-new"), onclick: function(){
     if (confirm(t("appr-me-new-confirm"))) make(true); } }));
   me.appendChild(acts);

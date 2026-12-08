@@ -73,9 +73,11 @@
 #                        Generate one: head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32
 #                        Images with a flyway contain its key: never publish them.
 #   secrets/home/        made by ./build.sh home: one passphrase per unit's /home. Never in an image
-#   keys/approvers.txt   the approvers of the locked /home: one Reticulum public key per line (128 hex,
-#                        from sparrows-approve id), no names. Asked once when missing; empty = none,
-#                        /home then opens by hand only. Out of git, like the rest of keys/
+#   keys/approvers.txt   the approvers of the locked /home: one line each, as  sparrows-approve id  prints
+#                        it: the Reticulum public key (128 hex), then maybe " pq1:" and the post-quantum
+#                        key (1664 base64 characters). No names: a note after # stays on this laptop.
+#                        Asked once when missing; empty = none, /home then opens by hand only.
+#                        Out of git, like the rest of keys/
 set -euo pipefail
 
 VER="${VER:-25.12.6}"     # 2026-10-18, security fixes. Check https://downloads.openwrt.org/releases/ for the latest 25.12.x
@@ -111,7 +113,9 @@ PKG_join="iw"
 PKG_reticulum="python3 python3-cryptography python3-pyserial iw"
 # The locked /home (SD-card devices with HOME_START_MB in device.conf, on units that run Reticulum):
 # LUKS, a filesystem inside it, and the tools that find its partition again after an update
-PKG_home="cryptsetup kmod-crypto-xts kmod-fs-ext4 e2fsprogs sfdisk partx-utils blkid"
+# openssl-util: the openssl command (OpenSSL 3.5), whose ML-KEM-768 makes the door post-quantum
+# (sparrows-door). Python's cryptography on OpenWrt is too old for ML-KEM (46; ML-KEM needs 49)
+PKG_home="cryptsetup kmod-crypto-xts kmod-fs-ext4 e2fsprogs sfdisk partx-utils blkid openssl-util"
 # Light updates (sparrows-layer): usign checks the signers' signatures. About 10 KB
 PKG_layer="usign"
 # LuCI = luci-light minus its firewall and PPP pages. luci-light itself would bring firewall4 and
@@ -166,10 +170,25 @@ identity_check() {
 	[ ! -d "$HERE/secrets" ] || chmod -R go-rwx "$HERE/secrets" 2>/dev/null || true
 }
 
-# The approvers' public keys from keys/approvers.txt: 128 hex characters each, one per line, the rest
-# of a line dropped (a note there stays on this laptop). Prints the keys; fails on a line that isn't one
+# One approver line, as sparrows-approve id prints it: the Reticulum key (128 hex), then maybe the
+# post-quantum key, pq1: and 1664 base64 characters. Spaces and line breaks anywhere are dropped (a
+# terminal may cut a long line when it is copied). Prints "key" or "key pq1:..."; fails when it isn't one.
+# No {1664} in the pattern: macOS's regex stops at 255 repeats
+approver_line() {
+	local L=${1//[[:space:]]/} K P
+	K=${L:0:128} P=${L:128}
+	[[ "$K" =~ ^[0-9a-fA-F]{128}$ ]] || return 1
+	if [ -n "$P" ]; then { [[ "$P" =~ ^pq1:[A-Za-z0-9+/]+$ ]] && [ ${#P} -eq 1668 ]; } || return 1; fi
+	printf '%s%s\n' "$(printf '%s' "$K" | tr 'A-F' 'a-f')" "${P:+ $P}"
+}
+
+# The approvers from keys/approvers.txt, one line each: the key (lowercase), then its pq1: part when it has
+# one. The rest of a line is dropped (a note there stays on this laptop). Fails on a line that isn't one
 approver_keys() {
-	awk '{ sub(/#.*/, "") } NF { if ($1 !~ /^[0-9a-fA-F]+$/ || length($1) != 128) { print "not a key: " substr($1, 1, 20) "..." > "/dev/stderr"; bad = 1 } else print tolower($1) }
+	awk '{ sub(/#.*/, "") } NF { k = tolower($1); p = (NF > 1 ? $2 : "")
+		if (k !~ /^[0-9a-f]+$/ || length(k) != 128 || NF > 2 || (p != "" && (p !~ "^pq1:[A-Za-z0-9+/]+$" || length(p) != 1668))) {
+			print "not an approver line: " substr($1, 1, 20) "..." > "/dev/stderr"; bad = 1 }
+		else print k (p == "" ? "" : " " p) }
 		END { exit bad }' "$HERE/keys/approvers.txt"
 }
 
@@ -193,17 +212,19 @@ ask_approvers() {
 	local L N=0
 	echo
 	echo "  Pi units lock their /home. An approver can open it from their phone or laptop when a unit asks."
-	echo "  Each approver runs  sparrows-approve id  (sparrows-openwrt/approver/) and gives you the key it prints."
-	echo "  Paste one key per line, then an empty line. None (Enter now) = /home opens by hand only."
+	echo "  Each approver runs  sparrows-approve id  (sparrows-openwrt/approver/) and gives you the line it prints:"
+	echo "  128 characters, then maybe pq1: and a long post-quantum key. All of it, on one line."
+	echo "  Paste one line per approver, then an empty line. None (Enter now) = /home opens by hand only."
 	( umask 077; : > "$HERE/keys/approvers.txt" )
-	while L=$(ask "  approver key: ") && [ -n "$L" ]; do
-		if [[ "$L" =~ ^[0-9a-fA-F]{128}$ ]]; then echo "$L" >> "$HERE/keys/approvers.txt"; N=$((N + 1))
+	while L=$(ask_long "  approver line: ") && [ -n "$L" ]; do
+		if K=$(approver_line "$L"); then echo "$K" >> "$HERE/keys/approvers.txt"; N=$((N + 1))
+			[[ "$K" == *" pq1:"* ]] || echo "  Kept, without a post-quantum key (their sparrows-approve id said how to get one)."
 		elif [[ "$L" =~ ^[A-Z2-7]{100,}=*$ ]]; then
 			# Sideband's identity backup is the PRIVATE key in base32: it must never leave the phone
 			echo "  That looks like a Sideband identity backup: a PRIVATE key. Left out, nothing kept."
 			echo "  Whoever has it can be that identity: make a new one in Sideband if it went anywhere."
-			echo "  An approver key comes from  sparrows-approve id  (128 hex characters), not from Sideband."
-		else echo "  Not a key (128 hex characters): left out."; fi
+			echo "  An approver line comes from  sparrows-approve id, not from Sideband."
+		else echo "  Not an approver line (128 hex characters, then maybe pq1:...): left out."; fi
 	done
 	echo "  $N approver(s), kept in keys/approvers.txt (no names). Change it there, then rebuild and update."
 }
@@ -810,6 +831,9 @@ build_one() (
 # ---------------------------------------------------------------- menu (terminal only)
 
 ask() { local a; read -r -p "$1" a </dev/tty; printf '%s' "$a"; }
+# The same for a long pasted line (an approver line is about 1800 characters): with readline, so the
+# terminal's line limit doesn't cut it (1024 characters on macOS)
+ask_long() { local a; read -e -r -p "$1" a </dev/tty; printf '%s' "$a"; }
 # The same, without showing what is typed
 ask_secret() { local a; read -r -s -p "$1" a </dev/tty; echo >&2; printf '%s' "$a"; }
 
@@ -1877,7 +1901,7 @@ api_set_power() {
 	echo "$X2 $X5"
 }
 
-# ---- approvers: keys/approvers.txt, one key per line, then # and a note that stays on this computer
+# ---- approvers: keys/approvers.txt, one approver line each, then # and a note that stays on this computer
 
 APPROVER_ID="$HOME/.sparrows-approver/identity"
 
@@ -1885,22 +1909,32 @@ APPROVER_ID="$HOME/.sparrows-approver/identity"
 # so that no RNS.py in the current folder answers in its place
 approver_tool() ( cd / && python3 -E -c 'import RNS' >/dev/null 2>&1 )
 
-# This computer's approver key (the identity sparrows-approve keeps): the key, none, or unknown
-# (an identity, but no Reticulum here to read it)
-my_approver_key() {
-	local K=''
+# This computer's approver line (the identity sparrows-approve keeps): its key, and its post-quantum key
+# when this computer's Python can make one. Or none, or unknown (an identity, but no Reticulum here to
+# read it). Without Reticulum, identity.pub gives the key alone
+my_approver_line() {
+	local L=''
 	[ -f "$APPROVER_ID" ] || { echo none; return; }
-	if approver_tool; then K=$(python3 -E "$HERE/approver/sparrows-approve" id 2>/dev/null | tail -n 1 || true)
-	else K=$(tr -d '[:space:]' < "$APPROVER_ID.pub" 2>/dev/null || true); fi
-	if [[ "$K" =~ ^[0-9a-f]{128}$ ]]; then echo "$K"; else echo unknown; fi
+	if approver_tool; then L=$(python3 -E "$HERE/approver/sparrows-approve" id 2>/dev/null | tail -n 1 || true)
+	else L=$(tr -d '[:space:]' < "$APPROVER_ID.pub" 2>/dev/null || true); fi
+	approver_line "$L" || echo unknown
 }
+# Its key alone (128 hex), none or unknown
+my_approver_key() { local L; L=$(my_approver_line); echo "${L%% *}"; }
 
-# A key added to keys/approvers.txt once, with its note (lowercase hex)
+# An approver line added to keys/approvers.txt, with its note. Already there: a line with a post-quantum
+# key takes the place of the old one (its note kept); a line without one changes nothing
 approvers_add() {
-	local F="$HERE/keys/approvers.txt"
+	local F="$HERE/keys/approvers.txt" K=${1%% *}
 	mkdir -p "$HERE/keys"
 	[ -f "$F" ] || ( umask 077; : > "$F" )
-	if awk -v k="$1" '{ sub(/#.*/, "") } tolower($1) == k { f = 1 } END { exit !f }' "$F"; then return 0; fi
+	if awk -v k="$K" '{ sub(/#.*/, "") } tolower($1) == k { f = 1 } END { exit !f }' "$F"; then
+		[[ "$1" == *" pq1:"* ]] || return 0
+		( umask 077; awk -v k="$K" -v l="$1" '{ x = $0; n = ""; i = index(x, "#"); if (i) { n = substr(x, i); x = substr(x, 1, i - 1) }
+			split(x, a, " ") } tolower(a[1]) == k { print l (n == "" ? "" : "  " n); next } { print }' "$F" > "$F.part" )
+		mv "$F.part" "$F"
+		return 0
+	fi
 	[ -z "$(tail -c 1 "$F")" ] || echo >> "$F"
 	if [ -n "${2:-}" ]; then printf '%s  # %s\n' "$1" "$2" >> "$F"; else printf '%s\n' "$1" >> "$F"; fi
 }
@@ -1915,35 +1949,38 @@ approvers_remove() {
 
 # The approvers, for the page: the list's place, this computer's own key, whether this computer can be
 # one, and each line of the list with its note
-#   file <tab> path    mine <tab> key|none|unknown    tool <tab> ok|no-rns|container    rns <tab> version
-#   appr <tab> key <tab> note <tab> 1 when it is this computer's key <tab> ok|bad (not a key)
+#   file <tab> path    mine <tab> key|none|unknown    minepq <tab> 1 when this computer has a post-quantum key
+#   tool <tab> ok|no-rns|container    rns <tab> version
+#   appr <tab> key <tab> note <tab> 1 when it is this computer's key <tab> ok|bad (not a line) <tab> 1 when post-quantum
 api_approvers() {
-	local F="$HERE/keys/approvers.txt" M=none T V
+	local F="$HERE/keys/approvers.txt" L=none M T V
 	printf 'file\t%s\n' "$F"
 	printf 'exists\t%s\n' "$([ -f "$F" ] && echo 1 || echo 0)"
 	if [ "${SPARROWS_CONTAINER:-}" = 1 ]; then T=container
-	elif approver_tool; then T=ok M=$(my_approver_key)
-	else T=no-rns M=$(my_approver_key); fi
+	elif approver_tool; then T=ok L=$(my_approver_line)
+	else T=no-rns L=$(my_approver_line); fi
+	M=${L%% *}
 	V=$(grep -o 'rns-[0-9][0-9.]*-' "$HERE/tree/role.conf" 2>/dev/null | head -n 1 || true); V=${V#rns-}; V=${V%-}
-	printf 'mine\t%s\ntool\t%s\nrns\t%s\n' "$M" "$T" "$V"
+	printf 'mine\t%s\nminepq\t%s\ntool\t%s\nrns\t%s\n' "$M" "$([ "$L" != "$M" ] && echo 1 || echo 0)" "$T" "$V"
 	[ -f "$F" ] || return 0
 	awk -v m="$M" '{ k = $0; n = ""; i = index(k, "#"); if (i) { n = substr(k, i + 1); k = substr(k, 1, i - 1) }
-		if (split(k, a, " ") == 0) next
-		gsub(/\t/, " ", n); gsub(/^ +| +$/, "", n); k = tolower(a[1])
-		print "appr\t" k "\t" n "\t" (k == m ? 1 : 0) "\t" (k ~ /^[0-9a-f]+$/ && length(k) == 128 ? "ok" : "bad") }' "$F"
+		c = split(k, a, " "); if (c == 0) next
+		gsub(/\t/, " ", n); gsub(/^ +| +$/, "", n); k = tolower(a[1]); p = (c > 1 ? a[2] : "")
+		ok = (k ~ /^[0-9a-f]+$/ && length(k) == 128 && c <= 2 && (p == "" || (p ~ "^pq1:[A-Za-z0-9+/]+$" && length(p) == 1668)))
+		print "appr\t" k "\t" n "\t" (k == m ? 1 : 0) "\t" (ok ? "ok" : "bad") "\t" (p == "" ? 0 : 1) }' "$F"
 }
 
-# An approver's key on stdin, then a note on the next line. A Sideband identity backup, a PRIVATE key,
-# is refused and nothing is kept
+# An approver's line on stdin (sparrows-approve id), then a note on the next line. A Sideband identity
+# backup, a PRIVATE key, is refused and nothing is kept
 api_add_approver() {
 	local K='' N=''
 	IFS= read -r K || true
 	IFS= read -r N || true
 	K=${K//[[:space:]]/}
 	[[ ! "$K" =~ ^[A-Z2-7]{100,}=*$ ]] || die "private-key: a Sideband identity backup, a PRIVATE key. Nothing kept: make a new identity in Sideband if it went anywhere"
-	[[ "$K" =~ ^[0-9a-fA-F]{128}$ ]] || die "not-a-key: not 128 hex characters (sparrows-approve id). Nothing kept"
+	K=$(approver_line "$K") || die "not-a-key: not an approver line (sparrows-approve id: 128 hex characters, then maybe pq1:...). Nothing kept"
 	N=$(printf '%s' "$N" | tr -d '\000-\037\177'); N=${N:0:60}
-	approvers_add "$(printf '%s' "$K" | tr 'A-F' 'a-f')" "$N"
+	approvers_add "$K" "$N"
 	echo ok
 }
 
@@ -1958,7 +1995,7 @@ api_no_approvers() {
 # With "new": a new identity. The old one is kept aside (identity.old-<date>) and its key leaves the
 # list: stations already running with it are opened by it only until they are updated
 api_make_approver() {
-	local OLD='' K
+	local OLD='' L
 	[ "${SPARROWS_CONTAINER:-}" != 1 ] || die "container: in the builder's container the identity would be lost: make it on your computer"
 	approver_tool || die "no-rns: Reticulum is not installed for python3 on this computer"
 	if [ "${1:-}" = new ] && [ -f "$APPROVER_ID" ]; then
@@ -1966,11 +2003,11 @@ api_make_approver() {
 		mv "$APPROVER_ID" "$APPROVER_ID.old-$(date +%Y%m%d-%H%M%S)"
 		rm -f "$APPROVER_ID.pub"
 	fi
-	K=$(python3 -E "$HERE/approver/sparrows-approve" id 2>/dev/null | tail -n 1 || true)
-	[[ "$K" =~ ^[0-9a-f]{128}$ ]] || die "approver: sparrows-approve id gave no key"
+	L=$(python3 -E "$HERE/approver/sparrows-approve" id 2>/dev/null | tail -n 1 || true)
+	L=$(approver_line "$L") || die "approver: sparrows-approve id gave no key"
 	[[ ! "$OLD" =~ ^[0-9a-f]{128}$ ]] || approvers_remove "$OLD"
-	approvers_add "$K" "this computer"
-	echo "$K"
+	approvers_add "$L" "this computer"
+	echo "${L%% *}"
 }
 
 # A card reader of sd_disks, or a refusal: the page can only ever name one of those
@@ -2096,7 +2133,7 @@ if [ ! -f "$HERE/keys/approvers.txt" ]; then
 		else echo "  No keys/approvers.txt: Pi units built now open their /home by hand only."; fi
 	fi
 elif [ -n "$(approver_keys 2>/dev/null)" ]; then
-	echo "  Approvers of the locked /home: $(approver_keys | wc -l) key(s) from keys/approvers.txt"
+	echo "  Approvers of the locked /home: $(approver_keys | wc -l) from keys/approvers.txt, $(approver_keys | grep -c ' pq1:' || true) of them post-quantum"
 fi
 if [ "$MENU" = 1 ]; then
 	case "$(ask "Go? [Y/n] ")" in [nN]*) exit 0 ;; esac

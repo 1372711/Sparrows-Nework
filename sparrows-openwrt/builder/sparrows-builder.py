@@ -473,16 +473,19 @@ class Handler(BaseHTTPRequestHandler):
         r = {"ok": ok, "list": [], "error": None if ok else words}
         for row in out.splitlines():
             f = row.split("\t")
-            if f[0] in ("file", "mine", "tool", "rns", "exists") and len(f) > 1:
+            if f[0] in ("file", "mine", "minepq", "tool", "rns", "exists") and len(f) > 1:
                 r[f[0]] = f[1]
             elif f[0] == "appr" and len(f) >= 5:
-                r["list"].append({"key": f[1], "note": f[2], "mine": f[3] == "1", "ok": f[4] == "ok"})
+                r["list"].append({"key": f[1], "note": f[2], "mine": f[3] == "1", "ok": f[4] == "ok",
+                                  "pq": len(f) > 5 and f[5] == "1"})
         r["exists"] = r.get("exists") == "1"
+        r["minepq"] = r.get("minepq") == "1"
         r["identity"] = home_short(str(Path.home() / ".sparrows-approver" / "identity"))
         self._send(200, r)
 
     def post_approver_add(self, b):
-        key = re.sub(r"\s", "", str(b.get("key") or ""))[:400]
+        # An approver line: 128 hex, then maybe pq1: and 1664 base64 characters (about 1800 in all)
+        key = re.sub(r"\s", "", str(b.get("key") or ""))[:2000]
         note = re.sub(r"[\x00-\x1f\x7f]", " ", str(b.get("note") or ""))[:60]
         self._answer(*api(["add-approver"], key + "\n" + note + "\n"))
 
