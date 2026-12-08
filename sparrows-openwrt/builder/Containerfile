@@ -13,11 +13,12 @@
 ARG BASE=debian:trixie-slim
 FROM ${BASE}
 
-# The packages the Sparrows Tao lists for a Debian or Ubuntu build laptop
+# The packages the Sparrows Tao lists for a Debian or Ubuntu build laptop (python3-cryptography: to sign
+# light updates, signer/sparrows-sign)
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       build-essential file libncurses-dev zlib1g-dev gawk git gettext libssl-dev xsltproc rsync wget \
-      unzip python3 xz-utils zstd gpgv ca-certificates bash \
+      unzip python3 xz-utils zstd gpgv ca-certificates bash python3-cryptography \
  && rm -rf /var/lib/apt/lists/*
 
 # The shared kit folder belongs to the person, not to this container's user: git must still read its

@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""sparrows-sign: make and sign light updates (layers) for Sparrows units (Sparrows Tao, "Light updates").
+
+For the admin laptop (build.sh uses it) and for any other signer: Linux, macOS, Windows, or an Android
+phone in Termux. Needs Python 3 and the cryptography package (Debian: python3-cryptography; elsewhere:
+pip install cryptography).
+
+  sparrows-sign key <secret file> <public folder>   make a signer key: the secret file (keep it like
+                                                     an SSH key: back it up offline), and its public
+                                                     half in the folder, named by its fingerprint
+  sparrows-sign pub <secret file> <public folder>    write the public half of a secret key again
+  sparrows-sign fp <file>                           the fingerprint of a key or a signature
+  sparrows-sign show <layer>                        what a layer holds: number, kind, files, signers
+  sparrows-sign sign <layer> <secret file>          add your signature (a second signer: cosign)
+  sparrows-sign verify <layer> <public folder> [n]  check it as a unit does: n signers needed (1)
+  sparrows-sign manifest <layer>                    print its signed list
+  sparrows-sign bundle <root> <list> <number> <kind> <base> <version> <out> <secret file>
+                                                     (build.sh) make a layer from the files of <list>
+                                                     under <root>, signed
+
+The keys and signatures are in usign's format (OpenWrt's signing tool, which units check them with):
+Ed25519, base64, a comment line, then the key or signature. A unit refuses a layer unless enough of the
+village's signers signed its list, and the list gives every file's sha256. Nothing secret goes in a layer.
+Status: NOT YET TESTED on a unit. Tried on 2026-12-08: signatures checked by signify (OpenBSD's tool,
+the same format as usign) and by sparrows-layer under busybox.
+"""
+import base64
+import hashlib
+import os
+import re
+import stat
+import sys
+
+try:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.exceptions import InvalidSignature
+except ImportError:
+    sys.exit("sparrows-sign needs the cryptography package: on Debian or Ubuntu  sudo apt install "
+             "python3-cryptography ; elsewhere  pip install cryptography")
+
+MAX = 4 * 1024 * 1024
+RE_KIND = re.compile(r"^[a-z][A-Za-z0-9._,+-]*@[A-Za-z0-9_][A-Za-z0-9._,+-]*$")
+RE_PATH = re.compile(r"^[A-Za-z0-9._@+-]+(/[A-Za-z0-9._@+-]+)*$")
+
+
+def die(msg):
+    sys.exit(msg)
+
+
+def b64file(path):
+    """The base64 line of a usign file (the line after its comment), decoded"""
+    with open(path, "rb") as f:
+        lines = f.read().decode("ascii", "replace").splitlines()
+    if len(lines) < 2 or not lines[0].startswith("untrusted comment:"):
+        die("%s: not a usign file (a comment line, then base64)" % path)
+    return base64.b64decode(lines[1].strip(), validate=True)
+
+
+def write_usign(path, comment, data, mode=0o644):
+    text = "untrusted comment: %s\n%s\n" % (comment, base64.b64encode(data).decode())
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+
+
+def raw(key):
+    return key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+
+
+def load_secret(path):
+    """usign's secret key: Ed, BK, rounds (0: no passphrase), salt[16], checksum[8], fingerprint[8],
+    then the 32-byte seed and the 32-byte public key"""
+    st = os.stat(path)
+    if os.name == "posix" and st.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        print("%s: readable by others than you. chmod 600 it" % path, file=sys.stderr)
+    d = b64file(path)
+    if len(d) != 104 or d[:2] != b"Ed":
+        die("%s: not a usign secret key" % path)
+    if int.from_bytes(d[4:8], "little") != 0:
+        die("%s: a key with a passphrase, which usign can't use either" % path)
+    fp, seed, pub = d[32:40], d[40:72], d[72:104]
+    if hashlib.sha512(d[40:104]).digest()[:8] != d[24:32]:
+        die("%s: its checksum doesn't match: damaged" % path)
+    key = Ed25519PrivateKey.from_private_bytes(seed)
+    if raw(key.public_key()) != pub:
+        die("%s: its two halves don't match: damaged" % path)
+    return fp, key
+
+
+def load_public(path):
+    d = b64file(path)
+    if len(d) != 42 or d[:2] != b"Ed":
+        die("%s: not a usign public key" % path)
+    return d[2:10], Ed25519PublicKey.from_public_bytes(d[10:42])
+
+
+def cmd_key(secret, pubdir):
+    if os.path.exists(secret):
+        die("%s is already there: never overwritten" % secret)
+    seed = os.urandom(32)
+    fp = os.urandom(8)
+    key = Ed25519PrivateKey.from_private_bytes(seed)
+    sec = seed + raw(key.public_key())
+    d = b"Ed" + b"BK" + (0).to_bytes(4, "little") + os.urandom(16) + hashlib.sha512(sec).digest()[:8] + fp + sec
+    os.makedirs(os.path.dirname(os.path.abspath(secret)), exist_ok=True)
+    write_usign(secret, "private key %s" % fp.hex(), d, 0o600)
+    os.makedirs(pubdir, exist_ok=True)
+    write_usign(os.path.join(pubdir, fp.hex()), "public key %s" % fp.hex(), b"Ed" + fp + raw(key.public_key()))
+    print(fp.hex())
+
+
+def cmd_pub(secret, pubdir):
+    fp, key = load_secret(secret)
+    os.makedirs(pubdir, exist_ok=True)
+    out = os.path.join(pubdir, fp.hex())
+    if not os.path.exists(out):
+        write_usign(out, "public key %s" % fp.hex(), b"Ed" + fp + raw(key.public_key()))
+    print(fp.hex())
+
+
+def cmd_fp(path):
+    d = b64file(path)
+    if len(d) == 104:
+        print(d[32:40].hex())
+    elif len(d) in (42, 74):
+        print(d[2:10].hex())
+    else:
+        die("%s: not a usign key or signature" % path)
+
+
+def split(path):
+    """A layer's parts: (manifest, [signature files as text], payload)"""
+    data = open(path, "rb").read(MAX + 1)
+    if len(data) > MAX:
+        die("%s: bigger than 4 MiB" % path)
+    nl = data.find(b"\n", 0, 64)
+    head = data[:nl].decode("ascii", "replace").split() if nl > 0 else []
+    if len(head) != 5 or head[:2] != ["sparrows-layer", "1"] or not all(x.isdigit() for x in head[2:]):
+        die("%s: not a Sparrows layer" % path)
+    m, s, p = (int(x) for x in head[2:])
+    if nl + 1 + m + s + p != len(data):
+        die("%s: cut short or too long" % path)
+    man = data[nl + 1:nl + 1 + m]
+    sigs = data[nl + 1 + m:nl + 1 + m + s].decode("ascii", "replace").splitlines(keepends=True)
+    return man, ["".join(sigs[i:i + 2]) for i in range(0, len(sigs), 2)], data[nl + 1 + m + s:]
+
+
+def join(path, man, sigs, payload):
+    s = "".join(sigs).encode()
+    tmp = path + ".part"
+    with open(tmp, "wb") as f:
+        f.write(b"sparrows-layer 1 %d %d %d\n" % (len(man), len(s), len(payload)))
+        f.write(man + s + payload)
+    os.replace(tmp, path)
+
+
+def sig_text(key, fp, man):
+    return "untrusted comment: signed by key %s\n%s\n" % (fp.hex(), base64.b64encode(b"Ed" + fp + key.sign(man)).decode())
+
+
+def sig_fp(text):
+    d = base64.b64decode(text.splitlines()[1].strip())
+    return d[2:10] if len(d) == 74 and d[:2] == b"Ed" else None
+
+
+def parse_manifest(man):
+    lines = man.decode("ascii").split("\n")
+    if lines[0] != "sparrows-layer 1" or lines[-1] != "":
+        die("unknown layer format")
+    info, files = {}, []
+    for ln in lines[1:-1]:
+        f = ln.split(" ")
+        if f[0] == "f" and len(f) == 5:
+            files.append((f[1], int(f[2]), f[3], f[4]))
+        elif f[0] in ("number", "kind", "base", "version", "files") and len(f) == 2:
+            info[f[0]] = f[1]
+        elif f == ["end"]:
+            info["end"] = True
+        else:
+            die("bad line in the list: %s" % ln[:40])
+    return info, files
+
+
+def cmd_bundle(root, listfile, number, kind, base, version, out, secret):
+    if not (re.match(r"^[0-9]{14}$", number) and RE_KIND.match(kind) and re.match(r"^[0-9a-f]{64}$", base)
+            and re.match(r"^[A-Za-z0-9._+-]+$", version)):
+        die("bundle: bad number, kind, base or version")
+    fp, key = load_secret(secret)
+    paths = sorted(set(p.strip().lstrip("/") for p in open(listfile) if p.strip()))
+    lines, payload = [], b""
+    for p in paths:
+        if not RE_PATH.match(p) or "/../" in "/%s/" % p or "/./" in "/%s/" % p:
+            die("bundle: not a path a layer can carry: %s" % p)
+        full = os.path.join(root, p)
+        data = open(full, "rb").read()
+        mode = "755" if os.stat(full).st_mode & 0o111 else "644"
+        lines.append("f %s %d %s %s" % (hashlib.sha256(data).hexdigest(), len(data), mode, p))
+        payload += data
+    if not lines:
+        die("bundle: no file")
+    man = ("sparrows-layer 1\nnumber %s\nkind %s\nbase %s\nversion %s\nfiles %d\n%s\nend\n"
+           % (number, kind, base, version, len(lines), "\n".join(lines))).encode()
+    if len(man) > 65536 or len(payload) > MAX - 70000:
+        die("bundle: too big for a layer")
+    join(out, man, [sig_text(key, fp, man)], payload)
+    print("%s: %d files, %d bytes, signed by %s" % (os.path.basename(out), len(lines), os.path.getsize(out), fp.hex()))
+
+
+def cmd_sign(path, secret):
+    man, sigs, payload = split(path)
+    fp, key = load_secret(secret)
+    if any(sig_fp(s) == fp for s in sigs):
+        die("%s: already signed by %s" % (path, fp.hex()))
+    if len(sigs) >= 9:
+        die("%s: 9 signatures already" % path)
+    join(path, man, sigs + [sig_text(key, fp, man)], payload)
+    print("%s: signed by %s too (%d signatures)" % (path, fp.hex(), len(sigs) + 1))
+
+
+def cmd_verify(path, pubdir, needed=1):
+    man, sigs, payload = split(path)
+    good = set()
+    for s in sigs:
+        fp = sig_fp(s)
+        if not fp or not os.path.isfile(os.path.join(pubdir, fp.hex())):
+            continue
+        pfp, pub = load_public(os.path.join(pubdir, fp.hex()))
+        try:
+            pub.verify(base64.b64decode(s.splitlines()[1].strip())[10:], man)
+            good.add(fp.hex())
+        except InvalidSignature:
+            pass
+    if len(good) < needed:
+        die("REFUSED: signed by %d of these signers, %d needed" % (len(good), needed))
+    info, files = parse_manifest(man)
+    off = 0
+    for h, size, mode, p in files:
+        if hashlib.sha256(payload[off:off + size]).hexdigest() != h:
+            die("REFUSED: %s doesn't match its sha256" % p)
+        off += size
+    if off != len(payload) or not info.get("end") or int(info.get("files", -1)) != len(files):
+        die("REFUSED: the list and the files don't add up")
+    print("OK: layer %s for %s, %d files, signed by %s" % (info["number"], info["kind"], len(files), " ".join(sorted(good))))
+
+
+def cmd_show(path):
+    man, sigs, payload = split(path)
+    info, files = parse_manifest(man)
+    print("layer    %s" % info.get("number"))
+    print("kind     %s" % info.get("kind"))
+    print("version  %s" % info.get("version"))
+    print("base     %s" % info.get("base"))
+    print("files    %d, %d bytes" % (len(files), len(payload)))
+    for h, size, mode, p in files:
+        print("  %s %7d  /%s" % (mode, size, p))
+    print("signed by %s" % " ".join(sig_fp(s).hex() if sig_fp(s) else "?" for s in sigs))
+
+
+def main(a):
+    cmds = {"key": (cmd_key, 2), "pub": (cmd_pub, 2), "fp": (cmd_fp, 1), "show": (cmd_show, 1), "sign": (cmd_sign, 2),
+            "manifest": (lambda p: sys.stdout.buffer.write(split(p)[0]), 1),
+            "bundle": (cmd_bundle, 8)}
+    if a and a[0] == "verify" and len(a) in (3, 4):
+        return cmd_verify(a[1], a[2], int(a[3]) if len(a) == 4 else 1)
+    if not a or a[0] not in cmds or len(a) - 1 != cmds[a[0]][1]:
+        print(__doc__.strip())
+        sys.exit(1)
+    cmds[a[0]][0](*a[1:])
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
