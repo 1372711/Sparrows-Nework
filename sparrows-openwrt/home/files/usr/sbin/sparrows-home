@@ -129,8 +129,11 @@ setup() {
 		die "/home is already set up. Open it with sparrows-unlock. To start over (destroys it): sparrows-home close; dd if=/dev/zero of=$P3 bs=1M count=32"
 	fi
 	read_key
-	printf '%s' "$KEY" | cryptsetup luksFormat --type luks2 --label "$LABEL" --pbkdf argon2id \
-		--pbkdf-memory 131072 --batch-mode --key-file=- "$P3" || die "LUKS setup failed."
+	# 64 KiB of header (16 by default): room for the door's token, whose post-quantum sealed copies take
+	# about 1.7 KB each (sparrows-door). Tried 2026-12-08 on a laptop (cryptsetup 2.7.0): 6 approvers fit
+	# in 16 KiB, 35 in 64 KiB; the data still starts at 16 MiB, so /home is no smaller
+	printf '%s' "$KEY" | cryptsetup luksFormat --type luks2 --label "$LABEL" --luks2-metadata-size 64k \
+		--pbkdf argon2id --pbkdf-memory 131072 --batch-mode --key-file=- "$P3" || die "LUKS setup failed."
 	printf '%s' "$KEY" | cryptsetup open --key-file=- "$P3" "$MAP" || die "Can't open the new /home."
 	mkfs.ext4 -q -L home-data "/dev/mapper/$MAP" || die "mkfs failed."
 	mount_home || die "Can't mount /home."

@@ -2,11 +2,13 @@
 # sparrows-approve: the approver's tool. A unit whose /home is locked asks to open it; you answer.
 # For a laptop (Linux, macOS, Windows) or an Android phone in Termux. Needs Reticulum: pip install rns
 # (the version the units run, see sparrows-openwrt/tree/role.conf), and a Reticulum that reaches the
-# village: the Sparrows Wi-Fi with Reticulum's default config is enough.
+# village: the Sparrows Wi-Fi with Reticulum's default config is enough. For post-quantum protection,
+# Python's cryptography 49 or newer:  pip install -U "cryptography>=49"
 #
-#   sparrows-approve id                 make your approver identity (once), print its public key
-#                                       (also kept in ~/.sparrows-approver/identity.pub):
-#                                       give it to the admin, for keys/approvers.txt
+#   sparrows-approve id                 make your approver identity (once), print its public key:
+#                                       give the whole line to the admin, for keys/approvers.txt.
+#                                       It is 128 hex characters, then "pq1:" and your post-quantum
+#                                       key (ML-KEM-768), signed by your identity
 #   sparrows-approve add <door> [note]  trust a unit's door (the admin gives you its address:
 #                                       sparrows-door id on the unit). The note stays on your device
 #   sparrows-approve list               the doors you trust
@@ -17,15 +19,30 @@
 # Your approver identity is ~/.sparrows-approver/identity: keep it only for this, back it up, and keep
 # the device locked. Whoever holds it and a stolen card opens that card. This tool never announces:
 # it links to a unit's door only when it answers, and proves who it is to that door alone.
+# Post-quantum (decided 2026-12-08; sparrows-door says why): a unit seals the unlock key for your ML-KEM
+# key too, and you send it back wrapped for the boot's ML-KEM key. Keep ~/.sparrows-approver/mlkem with
+# your identity: both are needed to open a post-quantum copy.
 # Status: tested 2026-11-28 with the Pi 4 nest (accept opened /home after an update and a reboot).
 # 2026-12-05: one watch answered a tree (2 hops away) and the nest in turn; accept opened both.
+# Post-quantum: NOT YET TESTED with a unit. Tried 2026-12-08 on a laptop against the door's code.
 import os, queue, sys, threading, time
+
+import base64
 
 import RNS
 from RNS.vendor import umsgpack
 
+try:
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    from cryptography.hazmat.primitives.asymmetric import mlkem
+except ImportError:                               # cryptography older than 47: no ML-KEM
+    mlkem = None
+
 HOME = os.path.join(os.path.expanduser("~"), ".sparrows-approver")
 IDENTITY = os.path.join(HOME, "identity")
+PQKEY = os.path.join(HOME, "mlkem")              # the seed of your ML-KEM-768 key (64 bytes)
 DOORS = os.path.join(HOME, "doors")
 APP, ASPECT = "sparrows", "door"
 RNSDIR = os.environ.get("SPARROWS_RNS")          # another Reticulum config folder, if needed
@@ -40,6 +57,96 @@ def identity():
     ident.to_file(IDENTITY)
     os.umask(old)
     return ident
+
+
+# ---- Post-quantum wrapping: the same format as sparrows-door (keep the two the same). PQ_MAGIC, the
+# ML-KEM-768 ciphertext (1088 bytes), a nonce (12), then AES-256-GCM under a key from the shared secret
+PQ_MAGIC = b"SPRWPQ1\0"
+CT_LEN = 1088
+
+
+def pq_supported():
+    """Can this Python do ML-KEM? (cryptography 49 or newer with OpenSSL 3.5, or 47 with AWS-LC)"""
+    if mlkem is None:
+        return False
+    try:
+        mlkem.MLKEM768PrivateKey.generate()
+        return True
+    except Exception:
+        return False
+
+
+def pq_private(create=False):
+    """Your ML-KEM-768 key, made once by  sparrows-approve id; None when this Python can't do ML-KEM"""
+    if not pq_supported():
+        return None
+    if os.path.isfile(PQKEY):
+        with open(PQKEY, "rb") as f:
+            return mlkem.MLKEM768PrivateKey.from_seed_bytes(f.read())
+    if not create:
+        return None
+    key = mlkem.MLKEM768PrivateKey.generate()
+    os.makedirs(HOME, mode=0o700, exist_ok=True)
+    old = os.umask(0o077)
+    with open(PQKEY, "wb") as f:
+        f.write(key.private_bytes_raw())
+    os.umask(old)
+    return key
+
+
+def pq_key(ss, label):
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"sparrows-door pq1 " + label).derive(ss)
+
+
+def pq_parts(blob):
+    if not isinstance(blob, bytes) or not blob.startswith(PQ_MAGIC) or len(blob) < 8 + CT_LEN + 12 + 17:
+        return None
+    return blob[8:8 + CT_LEN], blob[8 + CT_LEN:8 + CT_LEN + 12], blob[8 + CT_LEN + 12:]
+
+
+def pq_open(priv, blob, label, aad=b""):
+    ct, nonce, box = pq_parts(blob)
+    try:
+        return AESGCM(pq_key(priv.decapsulate(ct), label)).decrypt(nonce, box, aad)
+    except Exception:
+        return None
+
+
+def pq_seal(pub_raw, data, label, aad=b""):
+    ss, ct = mlkem.MLKEM768PublicKey.from_public_bytes(pub_raw).encapsulate()
+    nonce = os.urandom(12)
+    return PQ_MAGIC + ct + nonce + AESGCM(pq_key(ss, label)).encrypt(nonce, data, aad)
+
+
+def my_line(ident):
+    """Your line for keys/approvers.txt: the Reticulum public key, and the post-quantum one signed by it"""
+    line = ident.get_public_key().hex()
+    pq = pq_private(create=True)
+    if pq:
+        pub = pq.public_key().public_bytes_raw()
+        line += " pq1:" + base64.b64encode(pub + ident.sign(b"sparrows-approver pq1 " + pub)).decode()
+    return line
+
+
+def accept_answer(ident, req):
+    """The answer "accept": the unlock key out of your sealed copy, sent back sealed for this boot's key
+    (and wrapped for its ML-KEM key when it has one). (answer, None), or (None, why not)"""
+    sealed = req["sealed"]
+    if pq_parts(sealed):
+        pq = pq_private()
+        sealed = pq_open(pq, sealed, b"seal") if pq else None
+        if sealed is None:
+            return None, ("This copy is post-quantum and doesn't open with this device's ML-KEM key "
+                          "(~/.sparrows-approver/mlkem, and Python's cryptography 49 or newer)")
+    key = ident.decrypt(sealed)
+    if not key:
+        return None, "This sealed key isn't for you"
+    boot = RNS.Identity(create_keys=False)
+    boot.load_public_key(req["key"])
+    back = boot.encrypt(key)
+    if "kem" in req and pq_supported():          # and wrapped for this boot's ML-KEM key, bound to this boot
+        back = pq_seal(req["kem"], back, b"deliver", req["boot"])
+    return back, None
 
 
 def doors():
@@ -114,6 +221,8 @@ class Watch:
             if req["boot"] in self.seen:                # this request was already answered or skipped
                 link.teardown(); return
             self.seen.add(req["boot"])
+            pq_copy = pq_parts(req["sealed"]) is not None
+            pq_back = "kem" in req and pq_supported()
             hops = RNS.Transport.hops_to(dh)
             via = RNS.Transport.next_hop_interface(dh)
             print()
@@ -126,6 +235,13 @@ class Watch:
                 print("  started   %s (the unit's clock: may be wrong)" % time.strftime("%Y-%m-%d %H:%M", time.localtime(req["started"])))
             print("  heard     %s hop(s) away, through %s" % (hops, via))
             print("  door      %s" % h)
+            if pq_copy and pq_back:
+                print("  key       post-quantum both ways (ML-KEM-768 and Reticulum's keys)")
+            elif pq_copy:
+                print("  key       its copy is post-quantum, but this device can't answer so: update Python's cryptography (49 or newer)")
+            else:
+                print("  key       Reticulum's keys only: not post-quantum (your line in keys/approvers.txt has no pq1: part,")
+                print("            or the unit's image is older). sparrows-approve id gives the new line")
             print("Did this unit have a reason to restart now? In doubt: reject, and go and look.")
             while True:
                 a = input("[a]ccept  [r]eject  [e]rase  [s]kip ? ").strip().lower()[:1]
@@ -135,13 +251,11 @@ class Watch:
                 link.teardown(); return
             msg = {"boot": req["boot"]}
             if a == "a":
-                key = self.ident.decrypt(req["sealed"])
-                if not key:
-                    print("This sealed key isn't for you: not answered."); link.teardown(); return
-                boot = RNS.Identity(create_keys=False)
-                boot.load_public_key(req["key"])
-                msg.update(action="accept", key=boot.encrypt(key))
-                key = None
+                back, why = accept_answer(self.ident, req)
+                if back is None:
+                    print(why + ": not answered."); link.teardown(); return
+                msg.update(action="accept", key=back)
+                back = None
             elif a == "r":
                 msg["action"] = "reject"
             else:
@@ -184,8 +298,12 @@ def main():
         # The public key next to the identity, so the builder page can show it without Reticulum
         with open(IDENTITY + ".pub", "w") as f:
             f.write(pub + "\n")
-        print("Your approver public key (for the admin's keys/approvers.txt):")
-        print(pub)
+        line = my_line(ident)
+        if " pq1:" not in line:
+            print("No post-quantum key: this Python's cryptography can't do ML-KEM. For it:  pip install -U \"cryptography>=49\"")
+            print("then run  sparrows-approve id  again. Without it, your line works, with Reticulum's keys only.")
+        print("Your approver line (for the admin's keys/approvers.txt), all of it, on one line:")
+        print(line)
     elif cmd == "add" and len(sys.argv) > 2:
         d = doors()
         d[door_hex(sys.argv[2])] = " ".join(sys.argv[3:])

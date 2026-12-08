@@ -18,19 +18,35 @@
 # key: a rewritten card (new system side, /home kept) gets them back at boot, so the approvers keep
 # working with nothing to redo (decided 2026-11-28). The sealed keys open only for their approver; the
 # door's private key was already readable on the card, so the token makes nothing weaker.
+#
+# Post-quantum (decided 2026-12-08). Reticulum's keys (X25519) could be broken one day by a large quantum
+# computer, and what is copied or recorded today could be opened then: a copy of the card holds the sealed
+# keys, and an approval can be recorded off the air. So each sealed copy, and the unlock key on its way
+# back, is also wrapped with ML-KEM-768 (FIPS 203, NIST's post-quantum method): whoever wants the key must
+# break both. The unit's ML-KEM comes from its own OpenSSL (3.5, the openssl command); the approver's from
+# Python's cryptography, 49 or newer. AES-256-GCM and SHA-256, which do the rest, stay safe. An approver
+# without a post-quantum key (an older sparrows-approve id) gets Reticulum's sealing only, and the log
+# says so. Once a copy sealed for an approver is post-quantum, the door accepts a post-quantum answer
+# only from that approver.
 # Status: tested 2026-11-28 on the Pi 4 nest (accept). Reject and erase: tested on a laptop only.
 # The copy in /home's header: tested 2026-11-28 (the nest's rewritten card kept its door).
-import base64, json, os, subprocess, sys, tempfile, threading, time
+# Post-quantum: NOT YET TESTED on a unit. Tried 2026-12-08 on a laptop with a stand-in for the openssl
+# command (the laptop's OpenSSL was too old), against the approver's tool.
+import base64, json, os, shutil, subprocess, sys, tempfile, threading, time
 
 sys.path.insert(0, "/usr/lib/sparrows/python")
 import RNS
 from RNS.vendor import umsgpack
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-DOOR = "/etc/sparrows/door"
+DOOR = os.environ.get("SPARROWS_DOOR_DIR", "/etc/sparrows/door")
 IDENTITY = DOOR + "/identity"
 SEALED = DOOR + "/sealed"
 RNSDIR = DOOR + "/rns"
-APPROVERS = "/etc/sparrows/approvers"
+APPROVERS = os.environ.get("SPARROWS_APPROVERS", "/etc/sparrows/approvers")
+OPENSSL = os.environ.get("SPARROWS_OPENSSL", "openssl")
 TRANSPORT_ID = os.environ.get("SPARROWS_RNSD", "/etc/reticulum") + "/storage/transport_identity"
 APP, ASPECT = "sparrows", "door"
 
@@ -38,6 +54,123 @@ APP, ASPECT = "sparrows", "door"
 def log(msg):
     subprocess.run(["logger", "-t", "sparrows-door", msg])
     print(msg, flush=True)
+
+
+# ---------------------------------------------------------------- post-quantum wrapping
+# A wrapped blob: PQ_MAGIC, the ML-KEM-768 ciphertext (1088 bytes), a nonce (12), then AES-256-GCM of the
+# inner blob (Reticulum's own sealing) under a key derived from the ML-KEM shared secret. The label keeps
+# the two uses apart ("seal": a copy kept on the card; "deliver": the answer of this boot only)
+PQ_MAGIC = b"SPRWPQ1\0"
+CT_LEN = 1088
+DER_HEAD = bytes.fromhex("308204b2300b0609608648016503040402038204a100")   # ML-KEM-768 public key, DER
+
+
+def pq_key(ss, label):
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"sparrows-door pq1 " + label).derive(ss)
+
+
+def pq_wrap(ss, ct, data, label, aad=b""):
+    nonce = os.urandom(12)
+    return PQ_MAGIC + ct + nonce + AESGCM(pq_key(ss, label)).encrypt(nonce, data, aad)
+
+
+def pq_parts(blob):
+    """(ciphertext, nonce, box) of a wrapped blob, or None when it isn't one"""
+    if not isinstance(blob, bytes) or not blob.startswith(PQ_MAGIC) or len(blob) < 8 + CT_LEN + 12 + 17:
+        return None
+    return blob[8:8 + CT_LEN], blob[8 + CT_LEN:8 + CT_LEN + 12], blob[8 + CT_LEN + 12:]
+
+
+def pq_unwrap(ss, blob, label, aad=b""):
+    ct, nonce, box = pq_parts(blob)
+    try:
+        return AESGCM(pq_key(ss, label)).decrypt(nonce, box, aad)
+    except Exception:
+        return None
+
+
+class OpenSSLKem:
+    """ML-KEM-768 with the unit's openssl command (OpenSSL 3.5), its files in a folder of its own in RAM"""
+
+    def __init__(self):
+        self.dir = tempfile.mkdtemp(prefix="sparrows-door-", dir="/tmp")     # /tmp is RAM, 0700
+        self.pub = None
+
+    def run(self, *args):
+        return subprocess.run([OPENSSL] + list(args), cwd=self.dir, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL).returncode == 0
+
+    def path(self, name):
+        return os.path.join(self.dir, name)
+
+    def take(self, name):
+        """A file's bytes, then the file is gone"""
+        try:
+            with open(self.path(name), "rb") as f:
+                return f.read()
+        except OSError:
+            return None
+        finally:
+            try:
+                os.remove(self.path(name))
+            except OSError:
+                pass
+
+    def generate(self):
+        """A key pair for this boot (key.pem stays in RAM): its raw public key, or None"""
+        old = os.umask(0o077)
+        try:
+            if not (self.run("genpkey", "-algorithm", "ML-KEM-768", "-out", "key.pem")
+                    and self.run("pkey", "-in", "key.pem", "-pubout", "-outform", "DER", "-out", "pub.der")):
+                return None
+        finally:
+            os.umask(old)
+        der = self.take("pub.der")
+        if not der or len(der) != len(DER_HEAD) + 1184 or not der.startswith(DER_HEAD):
+            return None
+        self.pub = der[len(DER_HEAD):]
+        return self.pub
+
+    def encap(self, pub_raw):
+        """(shared secret, ciphertext) for an approver's public key, or None"""
+        old = os.umask(0o077)
+        try:
+            with open(self.path("peer.der"), "wb") as f:
+                f.write(DER_HEAD + pub_raw)
+            ok = self.run("pkeyutl", "-encap", "-pubin", "-keyform", "DER", "-inkey", "peer.der",
+                          "-out", "ct.bin", "-secret", "ss.bin")
+        finally:
+            os.umask(old)
+        self.take("peer.der")
+        ct, ss = self.take("ct.bin"), self.take("ss.bin")
+        return (ss, ct) if ok and ss and len(ss) == 32 and ct and len(ct) == CT_LEN else None
+
+    def decap(self, ct):
+        """The shared secret of a ciphertext made for this boot's key, or None"""
+        old = os.umask(0o077)
+        try:
+            with open(self.path("in.bin"), "wb") as f:
+                f.write(ct)
+            ok = self.run("pkeyutl", "-decap", "-inkey", "key.pem", "-in", "in.bin", "-secret", "ss.bin")
+        finally:
+            os.umask(old)
+        self.take("in.bin")
+        ss = self.take("ss.bin")
+        return ss if ok and ss and len(ss) == 32 else None
+
+    def close(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+def pq_kem():
+    """An ML-KEM that works here (a key made, then a round trip), or None: no openssl, or one too old"""
+    k = OpenSSLKem()
+    pub = k.generate()
+    r = k.encap(pub) if pub else None
+    if r and k.decap(r[1]) == r[0]:
+        return k
+    k.close()
+    return None
 
 
 TOKEN_ID = "7"                                   # our slot among the LUKS2 tokens of /home
@@ -58,20 +191,31 @@ def token_save():
     if os.path.isdir(SEALED):
         for name in os.listdir(SEALED):
             sealed[name] = base64.b64encode(open(os.path.join(SEALED, name), "rb").read()).decode()
-    data = {"type": "sparrows-door", "keyslots": [],
-            "identity": base64.b64encode(open(IDENTITY, "rb").read()).decode(), "sealed": sealed}
+    ident = base64.b64encode(open(IDENTITY, "rb").read()).decode()
+    subprocess.run(["cryptsetup", "token", "remove", "--token-id", TOKEN_ID, dev],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    r = token_import(dev, {"type": "sparrows-door", "keyslots": [], "identity": ident, "sealed": sealed})
+    if r.returncode == 0:
+        log("door identity and %d sealed key(s) kept in /home's header" % len(sealed))
+        return
+    # Too big for the header: a post-quantum copy takes about 1.7 KB, and a /home made before 2026-12-08
+    # has 16 KiB of header (room for about 6). The identity alone, so a rewritten card keeps its door
+    # (approvers still know it); the sealed copies come back once /home is opened by hand
+    if sealed and token_import(dev, {"type": "sparrows-door", "keyslots": [], "identity": ident,
+                                      "sealed": {}}).returncode == 0:
+        log("the %d sealed keys don't fit in /home's header: the door identity alone is kept there. "
+            "After a rewritten card, open /home by hand once (sparrows-unlock)" % len(sealed))
+        return
+    log("ERROR: could not keep the door in /home's header: %s" % r.stdout.strip())
+
+
+def token_import(dev, data):
     fd, tmp = tempfile.mkstemp(dir="/tmp")         # /tmp is RAM, never the card
     try:
         with os.fdopen(fd, "w") as f:
             json.dump(data, f)
-        subprocess.run(["cryptsetup", "token", "remove", "--token-id", TOKEN_ID, dev],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        r = subprocess.run(["cryptsetup", "token", "import", "--token-id", TOKEN_ID, "--json-file", tmp, dev],
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        if r.returncode == 0:
-            log("door identity and %d sealed key(s) kept in /home's header" % len(sealed))
-        else:
-            log("ERROR: could not keep the door in /home's header: %s" % r.stdout.strip())
+        return subprocess.run(["cryptsetup", "token", "import", "--token-id", TOKEN_ID, "--json-file", tmp, dev],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     finally:
         os.remove(tmp)
 
@@ -127,7 +271,9 @@ def door_hash(ident):
 
 
 def approvers():
-    """The approvers' public keys (hex, one per line), as identities that can't sign or decrypt."""
+    """The approvers, one per line: their Reticulum public key (128 hex), then maybe their post-quantum key
+    (pq1: base64 of the ML-KEM-768 public key and the identity's signature over it). As a list of
+    (identity that can't sign or decrypt, ML-KEM public key or None)"""
     out = []
     try:
         lines = open(APPROVERS).read().splitlines()
@@ -137,15 +283,27 @@ def approvers():
         line = line.split("#", 1)[0].strip()
         if not line:
             continue
+        f = line.split()
         try:
-            pub = bytes.fromhex(line)
+            pub = bytes.fromhex(f[0])
             if len(pub) != 64:
                 raise ValueError
             ident = RNS.Identity(create_keys=False)
             ident.load_public_key(pub)
-            out.append(ident)
         except ValueError:
             log("not an approver key (128 hex characters) in %s: %s..." % (APPROVERS, line[:16]))
+            continue
+        pq = None
+        if len(f) > 1 and f[1].startswith("pq1:"):
+            try:
+                b = base64.b64decode(f[1][4:], validate=True)
+            except ValueError:
+                b = b""
+            if len(b) == 1184 + 64 and ident.validate(b[1184:], b"sparrows-approver pq1 " + b[:1184]):
+                pq = b[:1184]
+            else:
+                log("approver %s...: its post-quantum key doesn't match its identity: Reticulum's sealing only" % f[0][:16])
+        out.append((ident, pq))
     return out
 
 
@@ -154,18 +312,33 @@ def seal():
     if len(key) < 32:
         sys.exit("seal: no unlock key on stdin")
     os.makedirs(SEALED, mode=0o700, exist_ok=True)
-    keep = set()
-    for ident in approvers():
+    keep, pq_n, kem, wanted = set(), 0, None, False
+    for ident, pq in approvers():
         name = ident.hash.hex()
+        blob = ident.encrypt(key)                 # Reticulum's sealing (X25519)
+        if pq:
+            wanted = True
+            kem = kem or pq_kem()
+            r = kem.encap(pq) if kem else None
+            if r:
+                blob = pq_wrap(r[0], r[1], blob, b"seal")   # and ML-KEM around it
+                pq_n += 1
         old = os.umask(0o077)
         with open(os.path.join(SEALED, name), "wb") as f:
-            f.write(ident.encrypt(key))
+            f.write(blob)
         os.umask(old)
         keep.add(name)
+    if kem:
+        kem.close()
     for name in os.listdir(SEALED):
         if name not in keep:
             os.remove(os.path.join(SEALED, name))
-    print("unlock key sealed for %d approver(s)" % len(keep))
+    print("unlock key sealed for %d approver(s), %d of them post-quantum" % (len(keep), pq_n))
+    if wanted and not kem:
+        print("WARNING: no ML-KEM on this unit (the openssl command, OpenSSL 3.5): Reticulum's sealing only")
+    if len(keep) > pq_n:
+        print("Approvers without a post-quantum key: they run  sparrows-approve id  again (cryptography 49 or "
+              "newer), the admin updates keys/approvers.txt, rebuilds and updates this unit")
     door_identity()                               # the door must exist to be kept with the keys
     token_save()
 
@@ -184,8 +357,13 @@ class Door:
         self.unit = subprocess.run(["uci", "-q", "get", "system.@system[0].hostname"],
                                    stdout=subprocess.PIPE, text=True).stdout.strip() or "unit"
         self.done = threading.Event()
-        self.allowed = [a.hash for a in approvers()]
+        self.allowed = [a.hash for a, pq in approvers()]
+        # This boot's ML-KEM key, in RAM only: the approver wraps the unlock key for it too
+        self.kem = pq_kem()
+        if not self.kem:
+            log("no ML-KEM on this unit (the openssl command, OpenSSL 3.5): answers are protected by Reticulum's keys only")
         self.dest = RNS.Destination(self.ident, RNS.Destination.IN, RNS.Destination.SINGLE, APP, ASPECT)
+        self.dest.set_max_request_size(8192)
         self.dest.set_link_established_callback(self.linked)
         self.dest.register_request_handler("/ask", self.ask, RNS.Destination.ALLOW_LIST, self.allowed)
         self.dest.register_request_handler("/decide", self.decide, RNS.Destination.ALLOW_LIST, self.allowed)
@@ -201,9 +379,18 @@ class Door:
             return umsgpack.packb({"error": "no sealed key for you on this unit"})
         # "now" too: a unit has no clock it can trust (no battery, no time server in the village), so
         # the approver shows how long ago it started by the unit's own clock, never a date (2026-11-28)
-        return umsgpack.packb({"unit": self.unit, "boot": self.boot_id, "started": self.started,
-                               "now": int(time.time()),
-                               "key": self.boot.get_public_key(), "sealed": sealed})
+        ask = {"unit": self.unit, "boot": self.boot_id, "started": self.started, "now": int(time.time()),
+               "key": self.boot.get_public_key(), "sealed": sealed}
+        if self.kem:
+            ask["kem"] = self.kem.pub             # 1184 bytes: the request goes as a Reticulum resource
+        return umsgpack.packb(ask)
+
+    def sealed_pq(self, remote_identity):
+        try:
+            with open(os.path.join(SEALED, remote_identity.hash.hex()), "rb") as f:
+                return f.read(len(PQ_MAGIC)) == PQ_MAGIC
+        except OSError:
+            return False
 
     def decide(self, path, data, request_id, remote_identity, requested_at):
         who = RNS.prettyhexrep(remote_identity.hash)
@@ -220,7 +407,21 @@ class Door:
             self.later(self.done.set)
             return umsgpack.packb({"ok": True, "state": "stays locked"})
         if action == "accept":
-            key = self.boot.decrypt(msg.get("key") or b"")
+            blob = msg.get("key") or b""
+            if pq_parts(blob):
+                # The unlock key wrapped with ML-KEM for this boot's key, around Reticulum's sealing
+                ss = self.kem.decap(pq_parts(blob)[0]) if self.kem else None
+                inner = pq_unwrap(ss, blob, b"deliver", self.boot_id) if ss else None
+                if inner is None:
+                    return umsgpack.packb({"ok": False, "error": "the post-quantum answer doesn't open here"})
+            elif self.kem and self.sealed_pq(remote_identity):
+                # Its copy is post-quantum: an answer that isn't could have been recorded and opened later
+                log("approver %s answered without post-quantum protection: refused" % who)
+                return umsgpack.packb({"ok": False, "error": "this unit needs a post-quantum answer: update "
+                                       "sparrows-approve and Python's cryptography (49 or newer)"})
+            else:
+                inner = blob
+            key = self.boot.decrypt(inner) if inner else None
             if not key:
                 return umsgpack.packb({"ok": False, "error": "key not sealed for this boot"})
             # Check the key first (quick), answer, and open /home after: opening also starts the message
@@ -253,8 +454,20 @@ class Door:
         threading.Timer(delay, fn).start()
 
     def run(self):
-        log("%s asks to open /home (door %s, %d approver(s))"
-            % (self.unit, RNS.prettyhexrep(self.dest.hash), len(self.allowed)))
+        pq = 0
+        for name in os.listdir(SEALED):
+            with open(os.path.join(SEALED, name), "rb") as f:
+                pq += f.read(len(PQ_MAGIC)) == PQ_MAGIC
+        log("%s asks to open /home (door %s, %d approver(s), %d sealed post-quantum%s)"
+            % (self.unit, RNS.prettyhexrep(self.dest.hash), len(self.allowed), pq,
+               "" if self.kem else ", no ML-KEM here"))
+        try:
+            self.wait()
+        finally:
+            if self.kem:
+                self.kem.close()
+
+    def wait(self):
         n = 0
         while not self.done.is_set():
             if home("locked").returncode != 0:     # opened by hand (sparrows-unlock), or gone
