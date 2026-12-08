@@ -32,6 +32,14 @@
 #        ./build.sh unlock <unit> -> open a unit's /home with its passphrase from secrets/home/
 #        ./build.sh approvers <unit> -> seal the unit's unlock key for the approvers of its image
 #                                   (a unit set up before it had approvers, or to drop them all)
+# Light updates (layers: the Sparrows files only, signed, no new image. Sparrows Tao, "Light updates"):
+#        ./build.sh layer key    -> this laptop's signer key: secrets/signer.key, keys/signers/<fp>
+#        ./build.sh layer [numbers and roles] -> the layers of those lines (all when none), signed, in
+#                                   build/layers/<number>/ (build/layers/latest: the newest)
+#        ./build.sh layer send <unit> [file]  -> install the layer of the unit's kind, over SSH
+#        ./build.sh layer drop <nest|tree>    -> hand the newest layers to a unit that passes them on
+#        ./build.sh layer cosign <folder>     -> a second signer: rebuild, compare, sign too
+#        ./build.sh layer show [folder]       -> what the layers of a folder are, and who signed them
 # Versions: each build is stamped with the build tree's git version (git describe: the last tag, the
 # commits since, the commit; "-dirty" when files are changed and not committed). The images go to
 # build/images/<version>/, with a SHA256SUMS file; build/images/latest points to the newest. Older
@@ -82,6 +90,9 @@ COUNTRY=$(printf '%s' "$COUNTRY" | tr '[:lower:]' '[:upper:]')
 OUT="$HERE/build/images"
 # The version of this build tree. Without git (a copy of the kit): "unversioned"
 VERSION=$(git -C "$HERE" describe --tags --always --dirty 2>/dev/null || echo unversioned)
+# A second signer rebuilds a layer under the first one's version name (./build.sh layer cosign checks
+# that it names this very commit)
+VERSION=${SPARROWS_LAYER_VERSION:-$VERSION}
 VERSION=${VERSION//\//-}
 # The Image Builder's Makefiles break on a path with a space in it (seen 2026-11-21: "/home/me/00 - x"
 # was cut at the first space, and "make info" failed). Then it works in a folder of its own, outside
@@ -101,6 +112,8 @@ PKG_reticulum="python3 python3-cryptography python3-pyserial iw"
 # The locked /home (SD-card devices with HOME_START_MB in device.conf, on units that run Reticulum):
 # LUKS, a filesystem inside it, and the tools that find its partition again after an update
 PKG_home="cryptsetup kmod-crypto-xts kmod-fs-ext4 e2fsprogs sfdisk partx-utils blkid"
+# Light updates (sparrows-layer): usign checks the signers' signatures. About 10 KB
+PKG_layer="usign"
 # LuCI = luci-light minus its firewall and PPP pages. luci-light itself would bring firewall4 and
 # nftables back (luci-app-firewall needs a firewall): no firewall is a hard rule. No HTTPS: it only
 # listens on 127.0.0.1 and ::1
@@ -111,6 +124,12 @@ nftables-json nftables-nojson iptables iptables-nft ppp ppp-mod-pppoe luci-app-f
 FORBIDDEN_NO_UI="luci-base uhttpd"     # ...and no web interface unless it was asked for
 
 die() { echo "$*" >&2; exit 1; }
+
+# The build's number: the date and time (UTC) it started, 14 digits. Every image and layer of this build
+# carries it, and a unit takes a layer only if its number is higher than the one it runs. LAYER_NUMBER
+# gives it instead: a second signer rebuilds a layer with the first one's number (./build.sh layer cosign)
+STAMP=${LAYER_NUMBER:-$(date -u +%Y%m%d%H%M%S)}
+[[ "$STAMP" =~ ^[0-9]{14}$ ]] || die "LAYER_NUMBER must be 14 digits (YYYYMMDDhhmmss)"
 
 # sudo, for the SD card. The builder page gives sudo a helper (SUDO_ASKPASS) that asks for the password
 # in the page; in a terminal, sudo asks there as usual
@@ -152,6 +171,21 @@ identity_check() {
 approver_keys() {
 	awk '{ sub(/#.*/, "") } NF { if ($1 !~ /^[0-9a-fA-F]+$/ || length($1) != 128) { print "not a key: " substr($1, 1, 20) "..." > "/dev/stderr"; bad = 1 } else print tolower($1) }
 		END { exit bad }' "$HERE/keys/approvers.txt"
+}
+
+# The signers of light updates: keys/signers/, one usign public key per file, named by its fingerprint
+# (16 hex), and "needed": how many of them must sign a layer (1 to 9, 1 when missing). Prints the names
+signer_keys() {
+	local P
+	for P in "$HERE"/keys/signers/*; do
+		if [ -f "$P" ] && [[ "${P##*/}" =~ ^[0-9a-f]{16}$ ]]; then echo "${P##*/}"; fi
+	done
+}
+signers_needed() {
+	local N
+	N=$(tr -dc '0-9' < "$HERE/keys/signers/needed" 2>/dev/null || true)
+	[[ "$N" =~ ^[1-9]$ ]] || N=1
+	echo "$N"
 }
 
 # Asked once, when an image with a locked /home is built and keys/approvers.txt doesn't exist yet
@@ -470,8 +504,10 @@ get_ib() (
 # A device left out of this build: said now, and again in the summary at the end
 skip() { echo "$*" >&2; echo "$*" >> "$BUILD/.skipped"; exit 0; }
 
-# Build one image. Runs in a subshell: "exit 0" skips this device, any error stops the build.
-build_one() (
+# Everything a device line says, as variables in the calling subshell: what each interface does, the
+# names, the device, the locked /home, the radio keys, the packages, and the kind and base that a light
+# update (a layer) must match. LAYER_ONLY=1: for a layer, which carries no secret, so none is needed
+line_setup() {
 	ROLE=$1 TARGET=$2 PROFILE=$3 TX2=$4 TX5=$5 UIOK=${6:--} SPEC=${7:-}
 	MAP=$(uses_of "$ROLE" "$PROFILE" "$TX2" "$TX5" "$SPEC") || die "$ROLE $PROFILE: $MAP"
 	IFS='|' read -r PORTS USE2 USE5 RNS NEST <<<"$MAP"
@@ -505,14 +541,49 @@ build_one() (
 	KEYS=''
 	if has "$USE5" flyway; then KEYS="$KEYS flyway.key"; fi
 	if has "$USE2" flyway; then KEYS="$KEYS hedge.key"; fi
+	[ "${LAYER_ONLY:-0}" = 0 ] || KEYS=''
 	for KEYF in $KEYS; do
 		[ -s "$HERE/secrets/$KEYF" ] || die "$ROLE $PROFILE: put the SAE passphrase in secrets/$KEYF first"
 		radio_key_ok "$HERE/secrets/$KEYF" || \
 			die "secrets/$KEYF must be one line of 8 to 63 printable ASCII characters (no accents)"
 	done
 
-	# --- Files for this unit: common base, the uses, keys, what the uses need, radio limits ---
-	F="$BUILD/files-$NAMEROLE-$PROFILE"
+	# --- What Reticulum and the nest need beyond OpenWrt (tree/role.conf, nest/role.conf) ---
+	WHEELS='' HANDBOOK_TO='' KIT_TO='' LICENSES_TO='' PKG_nest=''
+	if [ "$RNS" = 1 ]; then
+		# shellcheck source=/dev/null
+		. "$HERE/tree/role.conf"
+	fi
+	if [ "$NEST" = 1 ]; then
+		# shellcheck source=/dev/null
+		. "$HERE/nest/role.conf"
+	fi
+
+	# --- The packages: the base, then what the uses need, each package once. usign in every image: it
+	# checks the signatures of light updates (sparrows-layer) ---
+	PACKAGES="$BASE"
+	if [ "$NEST" = 1 ]; then PACKAGES=$(printf '%s\n' $BASE | grep -v -x -e -dnsmasq -e -odhcpd-ipv6only | tr '\n' ' '); fi
+	if has "$USE2 $USE5" flyway; then PACKAGES="$PACKAGES $PKG_flyway"; fi
+	if has "$USE2 $USE5" join; then PACKAGES="$PACKAGES $PKG_join"; fi
+	if [ "$RNS" = 1 ]; then PACKAGES="$PACKAGES $PKG_reticulum"; fi
+	if [ "$LOCKED_HOME" = 1 ]; then PACKAGES="$PACKAGES $PKG_home"; fi
+	PACKAGES="$PACKAGES $PKG_nest $PKG_layer $DEV_PACKAGES"
+	[ "$WITH_UI" = 0 ] || PACKAGES="$PACKAGES $PKG_ui"
+	PACKAGES=$(printf '%s\n' $PACKAGES | awk '!seen[$0]++' | tr '\n' ' ')
+
+	# --- Kind and base: a layer goes only on a unit of its kind (line and web interface), built on the
+	# same base (OpenWrt release, device, packages, Python wheels, firmware). Another base needs an image
+	KIND="$NAMEROLE@$PROFILE"
+	[ "$WITH_UI" = 0 ] || KIND="$KIND+ui"
+	BASE_ID=$(printf 'openwrt %s\ntarget %s\nprofile %s\npackages %s\nwheels %s\nfirmware %s\n' "$VER" "$TARGET" \
+		"$IB_PROFILE" "$(printf '%s\n' $PACKAGES | sort | tr '\n' ' ')" "$(printf '%s\n' "$WHEELS" | awk 'NF { print $1 }' | tr '\n' ' ')" \
+		"$(printf '%s\n' "$FW_FILES" | awk 'NF { print $1 }' | tr '\n' ' ')" | sha256sum | cut -c1-64)
+}
+
+# The Sparrows files of a line, into the folder $1: the common base, what the uses need, the settings,
+# the keys. A layer carries the part of them sparrows-layer allows (never a key, never a secret)
+sparrows_files() {
+	local F=$1 KEYF D
 	rm -rf "$F"
 	cp -a "$HERE/common/files" "$F"
 	cp -a "$HERE/station/files/." "$F/"
@@ -520,43 +591,46 @@ build_one() (
 	if [ "$RNS" = 1 ]; then cp -a "$HERE/tree/files/." "$F/"; fi          # Reticulum + the page
 	if [ "$NEST" = 1 ]; then cp -a "$HERE/nest/files/." "$F/"; fi         # RA, DNS, welcome page, lxmd
 	if [ "$LOCKED_HOME" = 1 ]; then cp -a "$HERE/home/files/." "$F/"; fi  # the locked /home
-	install -d -m 700 "$F/etc/dropbear"
-	# Type and key only: the comment at the end of a .pub file (often user@laptop) would name the admin
-	# to anyone who reads the card
-	awk 'NF >= 2 && $1 ~ /^(ssh-|ecdsa-|sk-)/ { print $1, $2 }' "$HERE"/keys/*.pub > "$F/etc/dropbear/authorized_keys"
-	[ -s "$F/etc/dropbear/authorized_keys" ] || die "No usable key in keys/*.pub (a line starts with ssh-ed25519, ssh-rsa, ecdsa-... or sk-...)"
-	chmod 600 "$F/etc/dropbear/authorized_keys"
 	install -d -m 755 "$F/etc/sparrows"
+	if [ "${LAYER_ONLY:-0}" = 0 ]; then
+		install -d -m 700 "$F/etc/dropbear"
+		# Type and key only: the comment at the end of a .pub file (often user@laptop) would name the admin
+		# to anyone who reads the card
+		awk 'NF >= 2 && $1 ~ /^(ssh-|ecdsa-|sk-)/ { print $1, $2 }' "$HERE"/keys/*.pub > "$F/etc/dropbear/authorized_keys"
+		[ -s "$F/etc/dropbear/authorized_keys" ] || die "No usable key in keys/*.pub (a line starts with ssh-ed25519, ssh-rsa, ecdsa-... or sk-...)"
+		chmod 600 "$F/etc/dropbear/authorized_keys"
+	fi
 	printf "ROLE='%s'\nTX2='%s'\nTX5='%s'\nPORTS='%s'\nUSE2='%s'\nUSE5='%s'\nRETICULUM='%s'\nNEST='%s'\nCOUNTRY='%s'\n" \
 		"$NAMEROLE" "$TX2" "$TX5" "$PORTS" "$USE2" "$USE5" "$RNS" "$NEST" "$COUNTRY" > "$F/etc/sparrows/station"
-	printf "SPARROWS_VERSION='%s'\nOPENWRT='%s'\nBUILT='%s'\nLINE='%s'\n" "$VERSION" "$VER" "$(date -u +%F)" \
-		"$ROLE $TARGET $PROFILE $TX2 $TX5 $UIOK${SPEC:+ $SPEC}" > "$F/etc/sparrows/version"
+	# BUILT and LAYER come from the build's number (STAMP): a second signer rebuilding the same layer
+	# gets the same bytes
+	printf "SPARROWS_VERSION='%s'\nOPENWRT='%s'\nBUILT='%s'\nLINE='%s'\nLAYER='%s'\n" "$VERSION" "$VER" \
+		"${STAMP:0:4}-${STAMP:4:2}-${STAMP:6:2}" "$ROLE $TARGET $PROFILE $TX2 $TX5 $UIOK${SPEC:+ $SPEC}" "$STAMP" > "$F/etc/sparrows/version"
 	[ -z "$MACDEV" ] || printf "MACDEV='%s'\n" "$MACDEV" >> "$F/etc/sparrows/station"
 	[ -z "$CH2" ] || printf "CH2='%s'\n" "$CH2" >> "$F/etc/sparrows/station"
 	[ "$LOCKED_HOME" = 0 ] || printf "HOME_START_MB='%s'\n" "$HOME_START_MB" >> "$F/etc/sparrows/station"
 	# The approvers of the locked /home: their public keys only, never a name or a note
-	if [ "$LOCKED_HOME" = 1 ] && [ -f "$HERE/keys/approvers.txt" ]; then
+	if [ "${LAYER_ONLY:-0}" = 0 ] && [ "$LOCKED_HOME" = 1 ] && [ -f "$HERE/keys/approvers.txt" ]; then
 		approver_keys > "$F/etc/sparrows/approvers" || die "keys/approvers.txt: fix it first"
 		chmod 644 "$F/etc/sparrows/approvers"
 	fi
 	if [ -n "$DEV" ] && [ -d "$DEV/files" ]; then
 		cp -a "$DEV/files/." "$F/"
 	fi
-	# Firmware the device needs and OpenWrt doesn't ship: fetched once, checked file by file
-	if [ -n "$FW_FILES" ]; then
-		C="$BUILD/firmware/$PROFILE"
-		mkdir -p "$C" "$F/$FW_DIR"
-		while read -r SUM FILE; do
-			[ -n "$FILE" ] || continue
-			fetch "$FW_URL/$FILE" "$C/$FILE" "$SUM" || die "$ROLE $PROFILE: firmware $FILE"
-			install -m 644 "$C/$FILE" "$F/$FW_DIR/$FILE"
-		done <<<"$FW_FILES"
-	fi
 	for KEYF in $KEYS; do
 		install -m 600 "$HERE/secrets/$KEYF" "$F/etc/sparrows/$KEYF"
 	done
 	if [ "$WITH_UI" = 1 ]; then
 		cp -a "$HERE/ui/files/." "$F/"
+	fi
+	# Light updates: the signers' public keys (keys/signers/), how many must sign, and what this unit is.
+	# Only an image sets them: a layer never carries them
+	if [ "${LAYER_ONLY:-0}" = 0 ]; then
+		install -d -m 755 "$F/etc/sparrows/signers"
+		signer_keys | while read -r D; do install -m 644 "$HERE/keys/signers/$D" "$F/etc/sparrows/signers/$D"; done
+		signers_needed > "$F/etc/sparrows/signers/needed"
+		printf "LAYER_KIND='%s'\nLAYER_BASE='%s'\nLAYER_NUMBER='%s'\nLAYER_VERSION='%s'\n" "$KIND" "$BASE_ID" "$STAMP" \
+			"$VERSION" > "$F/etc/sparrows/layer"
 	fi
 	# Nothing in the image writable by others than root: a unit runs services as other users (rns), and
 	# a file they could change and root runs would hand them root. Files from a Windows folder shared
@@ -568,17 +642,25 @@ build_one() (
 	done
 	# Nomad Network runs a page that is executable (the guestbook): it must stay so in the image
 	if [ -f "$F/usr/share/sparrows/nomadnet/pages/guestbook.mu" ]; then chmod 755 "$F/usr/share/sparrows/nomadnet/pages/guestbook.mu"; fi
+}
+
+# Build one image. Runs in a subshell: "exit 0" skips this device, any error stops the build.
+build_one() (
+	line_setup "$@"
+	F="$BUILD/files-$NAMEROLE-$PROFILE"
+	sparrows_files "$F"
+	# Firmware the device needs and OpenWrt doesn't ship: fetched once, checked file by file
+	if [ -n "$FW_FILES" ]; then
+		C="$BUILD/firmware/$PROFILE"
+		mkdir -p "$C" "$F/$FW_DIR"
+		while read -r SUM FILE; do
+			[ -n "$FILE" ] || continue
+			fetch "$FW_URL/$FILE" "$C/$FILE" "$SUM" || die "$ROLE $PROFILE: firmware $FILE"
+			install -m 644 "$C/$FILE" "$F/$FW_DIR/$FILE"
+		done <<<"$FW_FILES"
+	fi
 
 	# --- Reticulum: Python wheels (tree/role.conf), fetched once, checked, unpacked into the image ---
-	WHEELS='' HANDBOOK_TO='' KIT_TO='' LICENSES_TO='' PKG_nest=''
-	if [ "$RNS" = 1 ]; then
-		# shellcheck source=/dev/null
-		. "$HERE/tree/role.conf"
-	fi
-	if [ "$NEST" = 1 ]; then
-		# shellcheck source=/dev/null
-		. "$HERE/nest/role.conf"
-	fi
 	if [ -n "$WHEELS" ]; then
 		C="$BUILD/wheels"
 		mkdir -p "$C" "$F/usr/lib/sparrows/python"
@@ -664,16 +746,6 @@ build_one() (
 		INFO=$(make info 2>&1) || die "$ROLE $PROFILE: the Image Builder doesn't run (make info):"$'\n'"$(printf '%s\n' "$INFO" | tail -n 4)"
 	fi
 	printf '%s\n' "$INFO" | grep -q "^$IB_PROFILE:" || skip "$ROLE $PROFILE: no profile $IB_PROFILE in OpenWrt $VER $TARGET"
-	# The packages: the base, then what the uses need, each package once
-	PACKAGES="$BASE"
-	if [ "$NEST" = 1 ]; then PACKAGES=$(printf '%s\n' $BASE | grep -v -x -e -dnsmasq -e -odhcpd-ipv6only | tr '\n' ' '); fi
-	if has "$USE2 $USE5" flyway; then PACKAGES="$PACKAGES $PKG_flyway"; fi
-	if has "$USE2 $USE5" join; then PACKAGES="$PACKAGES $PKG_join"; fi
-	if [ "$RNS" = 1 ]; then PACKAGES="$PACKAGES $PKG_reticulum"; fi
-	if [ "$LOCKED_HOME" = 1 ]; then PACKAGES="$PACKAGES $PKG_home"; fi
-	PACKAGES="$PACKAGES $PKG_nest $DEV_PACKAGES"
-	[ "$WITH_UI" = 0 ] || PACKAGES="$PACKAGES $PKG_ui"
-	PACKAGES=$(printf '%s\n' $PACKAGES | awk '!seen[$0]++' | tr '\n' ' ')
 	[ -z "$DEV" ] || NAME="$NAME-$PROFILE"       # e.g. sparrows-feeder-rpi-zero-2-w-...-rpi-3-...
 	# Image names: openwrt-<release>-<NAME>-<target>-<profile>-squashfs-factory.bin. Matched exactly, so
 	# sparrows-feeder never picks up sparrows-feeder-ui, and no image of an earlier run passes for this one
@@ -1308,6 +1380,197 @@ home_unlock() {
 	ssh "$T" sparrows-home open < "$F"
 }
 
+# ---------------------------------------------------------------- light updates (layers)
+# A layer is the Sparrows files of one kind of unit (one line of profiles.txt), with no OpenWrt package
+# and no secret in it, signed. A unit checks it with sparrows-layer (common/files/usr/sbin), which also
+# says what a layer may carry. The keys: signer/sparrows-sign (Sparrows Tao, "Light updates")
+
+LAYERS="$HERE/build/layers"
+sign_tool() { python3 -I "$HERE/signer/sparrows-sign" "$@"; }
+need_sign_tool() {
+	command -v python3 >/dev/null || die "Light updates need python3"
+	( cd / && python3 -I -c 'import cryptography' ) 2>/dev/null || \
+		die "Light updates need Python's cryptography package (Debian/Ubuntu: sudo apt install python3-cryptography)"
+}
+
+# This laptop's signer key: secrets/signer.key, its public half in keys/signers/<fingerprint>, which
+# every image built from then on carries. A second signer runs this on their own laptop and gives the
+# admin the public file
+layer_key() {
+	local FP
+	need_sign_tool
+	if [ -f "$HERE/secrets/signer.key" ]; then
+		FP=$(sign_tool fp "$HERE/secrets/signer.key") || die "secrets/signer.key: not readable"
+		echo "This laptop already has a signer key: $FP (secrets/signer.key)."
+		[ -f "$HERE/keys/signers/$FP" ] || sign_tool pub "$HERE/secrets/signer.key" "$HERE/keys/signers" >/dev/null
+	else
+		( umask 077; mkdir -p "$HERE/secrets" )
+		FP=$(sign_tool key "$HERE/secrets/signer.key" "$HERE/keys/signers") || die "No key made."
+		echo "Signer key made: $FP"
+		echo "  secrets/signer.key: the secret half. Back it up offline with secrets/: whoever holds it can sign"
+		echo "  layers for every unit that trusts it."
+	fi
+	[ -f "$HERE/keys/signers/needed" ] || echo 1 > "$HERE/keys/signers/needed"
+	echo "  keys/signers/$FP: the public half. $(signer_keys | wc -l) signer key(s), $(signers_needed) needed to sign a layer."
+	echo "  Another signer: their own  ./build.sh layer key, then their keys/signers/<fingerprint> file into"
+	echo "  yours, and keys/signers/needed set to how many must sign (2 with two signers or more)."
+	echo "  Units trust these keys once they run an image built after this: build them once and update them."
+}
+
+# The layers of the lines given (numbers or roles, all lines when none), signed with this laptop's key,
+# into the folder OUTD
+layers_into() {
+	local OUTD=$1 CHOSEN=$2 LINE ROLE TARGET PROFILE TX2 TX5 UIOK SPEC REST WHY BAD=''
+	while read -r ROLE TARGET PROFILE TX2 TX5 UIOK SPEC REST; do
+		WHY=$(bad_line "$ROLE" "$TARGET" "$PROFILE" "$TX2" "$TX5" "${UIOK:--}" "${SPEC:-}" "${REST:-}")
+		[ -z "$WHY" ] || BAD="$BAD  $ROLE $TARGET $PROFILE: $WHY"$'\n'
+	done <<<"$CHOSEN"
+	[ -z "$BAD" ] || die "profiles.txt, line(s) to fix first:"$'\n'"${BAD%$'\n'}"
+	mkdir -p "$OUTD" "$BUILD"
+	while IFS= read -r LINE; do
+		read -r ROLE TARGET PROFILE TX2 TX5 UIOK SPEC <<<"$LINE"
+		layer_one "$OUTD" "$ROLE" "$TARGET" "$PROFILE" "$TX2" "$TX5" "${UIOK:--}" "${SPEC:-}" </dev/null
+	done <<<"$CHOSEN"
+}
+
+# One layer: the line's Sparrows files, those a layer may carry (sparrows-layer allowed), signed
+layer_one() (
+	OUTD=$1; shift
+	LAYER_ONLY=1
+	line_setup "$@"
+	F="$BUILD/layer-files-$NAMEROLE-$PROFILE"
+	sparrows_files "$F"
+	( cd "$F" && find . -type f | sed 's|^\./||' | LC_ALL=C sort ) | sh "$HERE/common/files/usr/sbin/sparrows-layer" allowed > "$F.list"
+	sign_tool bundle "$F" "$F.list" "$STAMP" "$KIND" "$BASE_ID" "$VERSION" "$OUTD/$KIND.layer" "$HERE/secrets/signer.key" \
+		|| die "$ROLE $PROFILE: no layer made"
+)
+
+# ./build.sh layer [numbers and roles]: the layers of this build, in build/layers/<number>/
+layer_build() {
+	local CHOSEN FP OUTD
+	need_sign_tool
+	[ -f "$HERE/secrets/signer.key" ] || die "No signer key on this laptop: ./build.sh layer key"
+	FP=$(sign_tool fp "$HERE/secrets/signer.key") || die "secrets/signer.key: not readable"
+	[ -f "$HERE/keys/signers/$FP" ] || die "This laptop's signer key ($FP) is not in keys/signers/: ./build.sh layer key"
+	if [ "$#" -gt 0 ]; then CHOSEN=$(pick_lines "$@") || die "$USAGE"; else CHOSEN=$(profiles); fi
+	[ -n "$CHOSEN" ] || die "Nothing to build."
+	[[ "$COUNTRY" =~ ^[A-Z]{2}$ ]] || die "The country the units stand in is needed: COUNTRY=XX ./build.sh layer, or a line COUNTRY='XX' in local.conf"
+	case "$VERSION" in
+		*-dirty) echo "Files are changed and not committed: a second signer can't rebuild this layer. Commit first." ;;
+		unversioned) die "Not a git checkout: a layer needs a version a second signer can rebuild." ;;
+	esac
+	OUTD="$LAYERS/$STAMP"
+	echo "Layers of build $STAMP, version $VERSION, country $COUNTRY:"
+	layers_into "$OUTD" "$CHOSEN"
+	( cd "$OUTD" && sha256sum -- *.layer > SHA256SUMS )
+	if [ -d "$LAYERS/latest" ] && [ ! -L "$LAYERS/latest" ]; then rm -rf "$LAYERS/latest"; fi
+	if [ "${SPARROWS_LATEST:-link}" = copy ] || ! ln -sfn "$STAMP" "$LAYERS/latest" 2>/dev/null; then
+		rm -rf "$LAYERS/latest" && cp -R "$OUTD" "$LAYERS/latest"
+	fi
+	echo
+	echo "In build/layers/$STAMP (also build/layers/latest), signed by $FP."
+	if [ "$(signers_needed)" -gt 1 ]; then
+		echo "Units need $(signers_needed) signers: give this folder to the others, for  ./build.sh layer cosign <folder>"
+	fi
+	echo "Then:  ./build.sh layer send <unit>   (one unit, over SSH: it installs, reboots and checks itself)"
+	echo "  or:  ./build.sh layer drop <nest or tree>   (kept there and passed on to the others)"
+}
+
+# A unit's kind and layer, asked over SSH with the admin key: "kind base number"
+unit_layer() {
+	ssh -o BatchMode=yes "$1" 'sparrows-layer info' 2>/dev/null
+}
+
+# ./build.sh layer send <unit> [file]: the layer of the unit's kind, installed over SSH. The unit checks
+# it, keeps what it replaces, reboots, and puts it back if it is not as well as before within 10 minutes
+layer_send() {
+	local T INFO K N F
+	[ -n "${1:-}" ] || die "Usage: ./build.sh layer send <unit address> [layer file]"
+	need_sign_tool
+	T=$(ssh_to "$1")
+	INFO=$(unit_layer "$T") || die "$1: no answer with your key, or no sparrows-layer there (an image older than light updates: update it with a full image once)"
+	read -r K _ N <<<"$INFO"
+	F=${2:-"$LAYERS/latest/$K.layer"}
+	[ -f "$F" ] || die "$1 is $K: no $F. Build it:  ./build.sh layer  (with this unit's line in profiles.txt)"
+	sign_tool verify "$F" "$HERE/keys/signers" "$(signers_needed)" || die "$F: not signed by enough signers (./build.sh layer cosign)"
+	echo "$1 is $K and runs layer $N. Sending it..."
+	ssh -o BatchMode=yes "$T" 'sparrows-layer install -' < "$F"
+}
+
+# ./build.sh layer drop <nest or tree> [folder]: the layers of a folder (the newest by default), kept by
+# a unit that passes them on: over Reticulum to the other nests and trees, over HTTP to the stations
+layer_drop() {
+	local T D=${2:-$LAYERS/latest} F N=0
+	[ -n "${1:-}" ] || die "Usage: ./build.sh layer drop <nest or tree address> [folder of layers]"
+	T=$(ssh_to "$1")
+	compgen -G "$D/*.layer" >/dev/null || die "No layer in $D: ./build.sh layer"
+	for F in "$D"/*.layer; do
+		if ssh -o BatchMode=yes "$T" 'sparrows-layer store -' < "$F"; then N=$((N + 1)); fi
+	done
+	echo "$N layer(s) handed to $1."
+}
+
+# ./build.sh layer cosign <folder>: a second signer rebuilds the folder's layers from the same commit,
+# with the same number, compares the signed lists, and only then adds a signature
+layer_cosign() {
+	local D=${1:-} F N V H TMP FP OK=0 CHOSEN
+	[ -d "$D" ] && compgen -G "$D/*.layer" >/dev/null || die "Usage: ./build.sh layer cosign <folder of layers, as the first signer gave it>"
+	need_sign_tool
+	[ -f "$HERE/secrets/signer.key" ] || die "No signer key on this laptop: ./build.sh layer key"
+	FP=$(sign_tool fp "$HERE/secrets/signer.key")
+	F=$(compgen -G "$D/*.layer" | head -n 1)
+	N=$(sign_tool manifest "$F" | sed -n 's/^number //p')
+	V=$(sign_tool manifest "$F" | sed -n 's/^version //p')
+	[[ "$N" =~ ^[0-9]{14}$ ]] && [ -n "$V" ] || die "$F: not readable"
+	# The version must name this very commit, with nothing changed
+	case "$V" in *-dirty) die "These layers were built from files not committed: they can't be rebuilt. Ask for a clean build." ;; esac
+	if [[ "$V" =~ -g([0-9a-f]{7,40})$ ]]; then H=${BASH_REMATCH[1]}; else H=$(git -C "$HERE" rev-parse -q --verify "$V^{commit}" 2>/dev/null || true); fi
+	[ -n "$H" ] && [[ "$(git -C "$HERE" rev-parse HEAD 2>/dev/null)" == "$H"* ]] || \
+		die "These layers are version $V: check out that commit first (git checkout ${H:-<it>}), with nothing changed"
+	[ -z "$(git -C "$HERE" status --porcelain -- . 2>/dev/null)" ] || die "Files are changed here and not committed: commit or put them aside first"
+	TMP=$(mktemp -d)
+	echo "Rebuilding layer $N, version $V, to compare..."
+	CHOSEN=$(profiles)
+	( STAMP=$N VERSION=$V; layers_into "$TMP" "$CHOSEN" >/dev/null ) || { rm -rf "$TMP"; die "Could not rebuild them here."; }
+	for F in "$D"/*.layer; do
+		if [ ! -f "$TMP/${F##*/}" ]; then
+			echo "  ${F##*/}: not rebuilt here (is its line in your profiles.txt?): NOT signed"
+		elif ! cmp -s <(sign_tool manifest "$F") <(sign_tool manifest "$TMP/${F##*/}"); then
+			echo "  ${F##*/}: DIFFERS from what this commit builds (country? profiles.txt?): NOT signed"
+			diff <(sign_tool manifest "$F") <(sign_tool manifest "$TMP/${F##*/}") | head -n 6 | sed 's/^/      /'
+		elif sign_tool sign "$F" "$HERE/secrets/signer.key"; then
+			OK=$((OK + 1))
+		fi
+	done
+	rm -rf "$TMP"
+	( cd "$D" && sha256sum -- *.layer > SHA256SUMS )
+	echo "$OK layer(s) signed by $FP too."
+}
+
+# ./build.sh layer show [folder]: each layer of a folder (the newest by default): kind, number, signers
+layer_show() {
+	local D=${1:-$LAYERS/latest} F
+	compgen -G "$D/*.layer" >/dev/null || die "No layer in $D"
+	need_sign_tool
+	for F in "$D"/*.layer; do
+		echo "== ${F##*/}"
+		sign_tool show "$F" | grep -v '^  '
+		sign_tool verify "$F" "$HERE/keys/signers" "$(signers_needed)" || true
+	done
+}
+
+layer_cmd() {
+	case "${1:-}" in
+		key)    layer_key ;;
+		send)   shift; layer_send "$@" ;;
+		drop)   shift; layer_drop "$@" ;;
+		cosign) shift; layer_cosign "$@" ;;
+		show)   shift; layer_show "$@" ;;
+		-*|*/*) die "$USAGE" ;;
+		*)      layer_build "$@" ;;
+	esac
+}
+
 # ---------------------------------------------------------------- the builder page (builder/)
 
 # The page: a small server on this laptop only (127.0.0.1), which runs this script for the page. It
@@ -1748,7 +2011,8 @@ ARG="${1:-}"
 MENU=0
 CHOSEN=''
 USAGE="Usage: ./build.sh [page|menu|all|uses] | ./build.sh <numbers and roles> | ./build.sh sd [image.img.gz]
-  | ./build.sh find <words> | ./build.sh add <line> | ./build.sh home|unlock|approvers <unit address>"
+  | ./build.sh find <words> | ./build.sh add <line> | ./build.sh home|unlock|approvers <unit address>
+  | ./build.sh layer [numbers and roles] | ./build.sh layer key|send|drop|cosign|show ..."
 # No word, in a terminal: the builder page on a desktop, the menu elsewhere (SSH, a console)
 if [ -z "$ARG" ] && [ -t 0 ] && [ -t 1 ]; then
 	if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v python3 >/dev/null && [ -f "$HERE/builder/sparrows-builder.py" ]; then
@@ -1770,6 +2034,7 @@ case "$ARG" in
 	home)  home_setup "${2:-}"; exit 0 ;;
 	unlock) home_unlock "${2:-}"; exit 0 ;;
 	approvers) home_approvers "${2:-}"; exit 0 ;;
+	layer) shift; layer_cmd "$@"; exit 0 ;;
 	-*|*/*) die "$USAGE" ;;
 	*)     CHOSEN=$(pick_lines "$@") || die "$USAGE" ;;
 esac
@@ -1811,6 +2076,11 @@ case "$VERSION" in
 	*-dirty) echo "  Files are changed and not committed: these images can't be found in git later. Commit first to give them a version." ;;
 	unversioned) echo "  Not a git checkout: these images have no version." ;;
 esac
+if [ -n "$(signer_keys)" ]; then
+	echo "  Light updates: $(signer_keys | wc -l) signer key(s) from keys/signers/, $(signers_needed) needed to sign a layer"
+else
+	echo "  No signer key in keys/signers/: these units can't take light updates (./build.sh layer key, then build)"
+fi
 [ "$CHECK_SIG" = 1 ] || echo "  Skipped on purpose: the check of OpenWrt's signature (CHECK_SIG=0)"
 [ "$CHECK_RULES" = 1 ] || echo "  Skipped on purpose: the check of the packages against the hard rules (CHECK_RULES=0)"
 identity_check
