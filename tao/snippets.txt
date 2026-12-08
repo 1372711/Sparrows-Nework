@@ -289,7 +289,8 @@ logread -e sparrows-layer                      # "kept: the unit is as before", 
 cat /etc/sparrows/version                      # LAYER= the build its Sparrows files come from
 
 # On a nest or a tree: what it keeps and passes on
-cat /etc/sparrows/layers/index.txt; logread -e sparrows-layerd
+cat /etc/sparrows/layers/index.txt            # kind, number, size, file, who signed
+logread -e sparrows-layerd                     # layers taken: files fetched, files already here, bytes
 # From a laptop on the village: a nest serves them to the stations
 curl http://sparrows.lan/layers/index.txt
 
