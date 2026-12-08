@@ -1,0 +1,504 @@
+#!/bin/sh
+# sparrows-layer: light updates. A layer is the Sparrows files of one kind of unit (scripts, settings,
+# pages), with no OpenWrt package and no secret in it, signed by the village's signers. It changes a
+# unit without a new image (Sparrows Tao, "Light updates: a layer").
+#
+#   sparrows-layer status           what this unit runs: kind, base, layer number, and a pending check
+#   sparrows-layer info             the same on one line, for build.sh: kind base number
+#   sparrows-layer check [file|-]   check a layer for this unit, change nothing. No file: the newest
+#                                   one this unit can find (its own store, else a nest over HTTP)
+#   sparrows-layer install [file|-] check it, keep a copy of what it replaces, write it, reboot. After
+#                                   the reboot the unit checks itself: if it is not as healthy as before
+#                                   within 10 minutes, it puts the copy back and reboots again
+#   sparrows-layer rollback         put back what the last layer replaced, and reboot
+#   sparrows-layer store [file|-]   (nest, tree) check a layer of any kind and keep it to pass on:
+#                                   /etc/sparrows/layers, served over Reticulum and, on a nest, over HTTP
+#   sparrows-layer allowed          (build laptop) reads paths, prints those a layer may carry
+#   sparrows-layer boot             (at boot, /etc/init.d/sparrows-layer) the check after an install
+#
+# What a layer must pass, before anything is written:
+#   - signatures from enough of the village's signers (/etc/sparrows/signers: their public keys, and
+#     "needed", how many must sign), checked with usign. The unit checks; whoever carried it is not trusted
+#   - made for this kind of unit and this base (the same OpenWrt release and packages), and newer than
+#     what it runs: an older layer, even signed, is refused
+#   - only Sparrows files (the list in allowed() below): never a key, a password, an SSH key, the
+#     approvers, the signers, a program from a package, or this file itself. sparrows-layer, its keys and
+#     its list change only with a full image, so a bad layer can't break the way back
+#   - every file's sha256 as the signed list says, the whole thing at most 4 MiB
+# A layer is the complete set of Sparrows files for its kind, not a patch: any newer layer fits.
+# Status: NOT YET TESTED on a unit. Tried on 2026-12-08 on a laptop, with busybox and stand-ins.
+
+R=${SPARROWS_ROOT:-}                       # tests only: a folder that stands for /
+STATE=$R/etc/sparrows/layer                # this unit: LAYER_KIND, LAYER_BASE, LAYER_NUMBER, LAYER_VERSION
+SIGNERS=$R/etc/sparrows/signers            # the signers' public keys (usign), and "needed"
+STORE=$R/etc/sparrows/layers               # nest, tree: the layers kept to pass on
+PREV=$R/etc/sparrows/layer.prev            # what the last layer replaced
+PENDING=$R/etc/sparrows/layer.pending      # an install waiting for its check after the reboot
+REFUSED=$R/etc/sparrows/layer.refused      # the last layer that failed its check: never again
+FILES=$R/etc/sparrows/layer.files          # the files the running layer wrote
+USIGN=${SPARROWS_USIGN:-usign}
+MAX=4194304                                # 4 MiB
+WAIT=${SPARROWS_LAYER_WAIT:-600}           # seconds for the check after an install
+STEP=${SPARROWS_LAYER_STEP:-20}
+
+log() { logger -t sparrows-layer "$*" 2>/dev/null; echo "$*" >&2; }
+die() { log "$*"; exit 1; }
+say() { echo "$*"; }
+
+# ---------------------------------------------------------------- what a layer may carry
+# One list, used by the unit and by build.sh on the laptop. Paths without the leading /.
+allowed() {
+	case "$1" in
+		# Never: the updater itself (only a full image changes it), keys, secrets, the approvers'
+		# list, identities, programs from packages
+		usr/sbin/sparrows-layer|etc/init.d/sparrows-layer) return 1 ;;
+		etc/sparrows/signers*|etc/sparrows/layer|etc/sparrows/layer.*|etc/sparrows/layers*) return 1 ;;
+		etc/sparrows/*.key|etc/sparrows/approvers|etc/sparrows/door*|etc/sparrows/perch|etc/sparrows/radios.done) return 1 ;;
+		etc/sparrows/carrier*|etc/dropbear*|etc/shadow|etc/passwd|etc/group) return 1 ;;
+		usr/lib/sparrows/python|usr/lib/sparrows/python/*) return 1 ;;
+		etc/reticulum/storage*|etc/nomadnetwork/storage*|etc/lxmd*|home*) return 1 ;;
+	esac
+	case "$1" in
+		etc/sparrows/station|etc/sparrows/version|etc/sparrows/banner) return 0 ;;
+		etc/uci-defaults/[0-9][0-9]-sparrows-*) return 0 ;;
+		etc/init.d/sparrows-*|etc/init.d/rnsd|etc/init.d/nomadnet|etc/init.d/lxmd) return 0 ;;
+		etc/hotplug.d/*/[0-9][0-9]-sparrows-*) return 0 ;;
+		etc/sysctl.d/[0-9][0-9]-sparrows-*.conf) return 0 ;;
+		etc/reticulum/config|etc/nomadnetwork/config) return 0 ;;
+		lib/upgrade/keep.d/sparrows-*) return 0 ;;
+		usr/lib/sparrows/*|usr/sbin/sparrows-*|usr/sbin/perch|usr/bin/rns) return 0 ;;
+		usr/share/sparrows/nomadnet/pages/*) return 0 ;;
+	esac
+	return 1
+}
+
+# A path's form: letters, digits and . _ - + @ only, no .. and no empty part, not too long
+path_ok() {
+	case "$1" in ''|/*|*[!A-Za-z0-9._/@+-]*) return 1 ;; esac
+	case "/$1/" in */../*|*/./*|*//*) return 1 ;; esac
+	[ "${#1}" -le 200 ]
+}
+
+digits() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; [ "${#1}" -le "${2:-12}" ]; }
+number_ok() { digits "$1" 14 && [ "${#1}" = 14 ]; }
+hex64() { case "$1" in *[!0-9a-f]*) return 1 ;; esac; [ "${#1}" = 64 ]; }
+kind_ok() {
+	case "$1" in *[!A-Za-z0-9._,@+-]*|*@*@*) return 1 ;; esac
+	case "$1" in [a-z]*@[A-Za-z0-9_]*) ;; *) return 1 ;; esac
+	[ "${#1}" -le 120 ]
+}
+# Is A newer than B? Both 14 digits (a date and time), so the order of text is the order of numbers
+# Is path P in the list file L (4th field)?
+listed() { awk -v p="$1" '$4 == p { f = 1 } END { exit !f }' "$2"; }
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort | tail -n 1)" = "$1" ]; }
+
+# ---------------------------------------------------------------- this unit
+
+LAYER_KIND='' LAYER_BASE='' LAYER_NUMBER='' LAYER_VERSION=''
+read_state() {
+	[ -f "$STATE" ] || return 1
+	LAYER_KIND=$(sed -n "s/^LAYER_KIND='\([^']*\)'$/\1/p" "$STATE")
+	LAYER_BASE=$(sed -n "s/^LAYER_BASE='\([0-9a-f]*\)'$/\1/p" "$STATE")
+	LAYER_NUMBER=$(sed -n "s/^LAYER_NUMBER='\([0-9]*\)'$/\1/p" "$STATE")
+	LAYER_VERSION=$(sed -n "s/^LAYER_VERSION='\([^']*\)'$/\1/p" "$STATE")
+	kind_ok "$LAYER_KIND" && hex64 "$LAYER_BASE" && number_ok "$LAYER_NUMBER"
+}
+write_state() {
+	printf "LAYER_KIND='%s'\nLAYER_BASE='%s'\nLAYER_NUMBER='%s'\nLAYER_VERSION='%s'\n" \
+		"$1" "$2" "$3" "$4" > "$STATE.new" && mv -f "$STATE.new" "$STATE"
+}
+
+# ---------------------------------------------------------------- reading a layer
+# The file: one line "sparrows-layer 1 M S P", then M bytes of manifest (the signed list), S bytes of
+# signatures (usign files, two lines each), P bytes of payload (the files, one after the other).
+# Splits it into the folder W: manifest, sig1..sig9, payload. Never runs anything from it.
+split_bundle() {
+	F=$1 W=$2
+	[ -f "$F" ] || { echo "no such file"; return 1; }
+	SIZE=$(wc -c < "$F" | tr -d ' ')
+	[ "$SIZE" -le "$MAX" ] || { echo "too big ($SIZE bytes, 4 MiB at most)"; return 1; }
+	HEAD=$(head -c 64 "$F" | head -n 1)
+	set -f; set -- $HEAD; set +f
+	[ "$#" = 5 ] && [ "$1" = sparrows-layer ] && [ "$2" = 1 ] || { echo "not a Sparrows layer"; return 1; }
+	digits "$3" 8 && digits "$4" 8 && digits "$5" 8 || { echo "not a Sparrows layer"; return 1; }
+	M=$3 S=$4 P=$5
+	H=$(( ${#HEAD} + 1 ))
+	[ $((H + M + S + P)) = "$SIZE" ] || { echo "cut short or too long"; return 1; }
+	[ "$M" -gt 0 ] && [ "$M" -le 65536 ] && [ "$S" -gt 0 ] && [ "$S" -le 4096 ] || { echo "not a Sparrows layer"; return 1; }
+	tail -c +$((H + 1)) "$F" | head -c "$M" > "$W/manifest"
+	tail -c +$((H + M + 1)) "$F" | head -c "$S" > "$W/sigs"
+	tail -c +$((H + M + S + 1)) "$F" > "$W/payload"
+	[ "$(wc -c < "$W/payload" | tr -d ' ')" = "$P" ] || { echo "cut short"; return 1; }
+	# The signatures: two lines each, a comment then base64. At most 9
+	N=$(wc -l < "$W/sigs" | tr -d ' ')
+	[ "$N" -ge 2 ] && [ "$N" -le 18 ] && [ $((N % 2)) = 0 ] || { echo "signatures not readable"; return 1; }
+	awk -v w="$W" 'NR % 2 == 1 { n++; f = w "/sig" n } { print > f }' "$W/sigs" || { echo "signatures not readable"; return 1; }
+	for X in "$W"/sig[0-9]; do
+		head -n 1 "$X" | grep -q '^untrusted comment: ' || { echo "signatures not readable"; return 1; }
+		tail -n 1 "$X" | grep -q -x '[A-Za-z0-9+/=]\{20,200\}' || { echo "signatures not readable"; return 1; }
+	done
+	return 0
+}
+
+# Enough of the village's signers? Each signer counts once, whatever the number of signatures
+check_sigs() {
+	W=$1
+	ls "$SIGNERS"/[0-9a-f]* >/dev/null 2>&1 || { echo "this unit has no signer key: its image is older than light updates, or was built without one"; return 1; }
+	NEED=$(cat "$SIGNERS/needed" 2>/dev/null || echo 1)
+	digits "$NEED" 1 && [ "$NEED" -ge 1 ] || NEED=1
+	GOOD=''
+	for X in "$W"/sig[0-9]; do
+		FP=$("$USIGN" -F -x "$X" 2>/dev/null) || continue
+		case "$FP" in *[!0-9a-f]*|'') continue ;; esac
+		[ "${#FP}" = 16 ] && [ -f "$SIGNERS/$FP" ] || continue
+		"$USIGN" -V -q -m "$W/manifest" -x "$X" -P "$SIGNERS" 2>/dev/null || continue
+		case " $GOOD " in *" $FP "*) ;; *) GOOD="$GOOD $FP" ;; esac
+	done
+	set -- $GOOD
+	[ "$#" -ge "$NEED" ] || { echo "signed by $# of the village's signers, $NEED needed"; return 1; }
+	SIGNED_BY=$GOOD
+	return 0
+}
+
+# The signed list, read only once its signatures passed. Sets NUMBER KIND BASE VERSION, and writes
+# W/list: "sha256 size mode path" per file, in payload order
+read_manifest() {
+	W=$1
+	NUMBER='' KIND='' BASE='' VERSION='' COUNT='' END=0 N=0 TOTAL=0
+	: > "$W/list"
+	exec 4< "$W/manifest"
+	IFS= read -r L <&4; [ "$L" = "sparrows-layer 1" ] || { exec 4<&-; echo "unknown layer format"; return 1; }
+	while IFS= read -r L <&4; do
+		[ "$END" = 0 ] || { exec 4<&-; echo "text after the end of the list"; return 1; }
+		set -f; set -- $L; set +f
+		case "$1" in
+			number)  [ "$#" = 2 ] && number_ok "$2" && NUMBER=$2 ;;
+			kind)    [ "$#" = 2 ] && kind_ok "$2" && KIND=$2 ;;
+			base)    [ "$#" = 2 ] && hex64 "$2" && BASE=$2 ;;
+			version) [ "$#" = 2 ] && case "$2" in *[!A-Za-z0-9._+-]*) false ;; esac && VERSION=$2 ;;
+			files)   [ "$#" = 2 ] && digits "$2" 3 && COUNT=$2 ;;
+			f)       [ "$#" = 5 ] && hex64 "$2" && digits "$3" 8 && case "$4" in 644|755) true ;; *) false ;; esac || \
+			             { exec 4<&-; echo "bad file line"; return 1; }
+			         path_ok "$5" && allowed "$5" || { exec 4<&-; echo "a file a layer may not carry: $5"; return 1; }
+			         listed "$5" "$W/list" && { exec 4<&-; echo "the same file twice: $5"; return 1; }
+			         echo "$2 $3 $4 $5" >> "$W/list"
+			         N=$((N + 1)); TOTAL=$((TOTAL + $3)) ;;
+			end)     [ "$#" = 1 ] && END=1 ;;
+			*)       false ;;
+		esac || { exec 4<&-; echo "bad line in the list: $1"; return 1; }
+	done
+	exec 4<&-
+	[ "$END" = 1 ] && [ -n "$NUMBER" ] && [ -n "$KIND" ] && [ -n "$BASE" ] && [ -n "$VERSION" ] && [ -n "$COUNT" ] || \
+		{ echo "the list is not complete"; return 1; }
+	[ "$N" = "$COUNT" ] && [ "$N" -ge 1 ] && [ "$N" -le 300 ] || { echo "the list says $COUNT files, holds $N"; return 1; }
+	[ "$TOTAL" = "$(wc -c < "$W/payload" | tr -d ' ')" ] || { echo "the files don't add up to the payload"; return 1; }
+	return 0
+}
+
+# Every file out of the payload into W/stage, each checked by its sha256
+unpack() {
+	W=$1 OFF=1 I=0
+	mkdir -p "$W/stage"
+	while read -r SUM SZ MODE P; do
+		I=$((I + 1))
+		tail -c +"$OFF" "$W/payload" | head -c "$SZ" > "$W/stage/$I"
+		[ "$(sha256sum "$W/stage/$I" | cut -d ' ' -f 1)" = "$SUM" ] || { echo "a file doesn't match its sha256: $P"; return 1; }
+		OFF=$((OFF + SZ))
+	done < "$W/list"
+	return 0
+}
+
+# A whole check of the file F, in the folder W: form, signatures, list, payload
+verify() {
+	split_bundle "$1" "$2" && check_sigs "$2" && read_manifest "$2" && unpack "$2"
+}
+
+# Is it for this unit, and newer than what it runs?
+for_me() {
+	read_state || { echo "this unit has no layer state (/etc/sparrows/layer): its image is older than light updates"; return 1; }
+	[ "$KIND" = "$LAYER_KIND" ] || { echo "made for $KIND, this unit is $LAYER_KIND"; return 1; }
+	[ "$BASE" = "$LAYER_BASE" ] || { echo "made for another base (OpenWrt release or packages): this unit needs a full image"; return 1; }
+	newer "$NUMBER" "$LAYER_NUMBER" || { echo "layer $NUMBER is not newer than $LAYER_NUMBER, which this unit runs"; return 1; }
+	if [ -f "$REFUSED" ] && [ "$(cat "$REFUSED")" = "$KIND $NUMBER" ]; then
+		echo "layer $NUMBER already failed its check on this unit (rm $REFUSED to try it again)"; return 1
+	fi
+	return 0
+}
+
+# ---------------------------------------------------------------- finding a layer
+
+# The newest layer for KIND this unit can reach: its own store, else each nest over HTTP. The nests are
+# the DNS servers their router advertisements give (a nest serves /layers/ on its village addresses).
+# Prints a file's path, in the folder W
+find_layer() {
+	K=$1 W=$2
+	if [ -f "$STORE/$K.layer" ]; then echo "$STORE/$K.layer"; return 0; fi
+	NESTS=${SPARROWS_NESTS:-$(ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@["dns-server"][*]' 2>/dev/null)}
+	[ -n "$NESTS" ] || { echo "no store here, and no nest heard (no router advertisement)" >&2; return 1; }
+	BEST='' BESTN=''
+	for A in $NESTS; do
+		case "$A" in *[!0-9a-fA-F:.]*) continue ;; esac
+		case "$A" in *:*) U="http://[$A]" ;; *) U="http://$A" ;; esac
+		uclient-fetch -q -T 20 -O - "$U/layers/index.txt" 2>/dev/null | head -c 65536 > "$W/index" || continue
+		L=$(awk -v k="$K" '$1 == k && NF == 4 { print $2, $3, $4 }' "$W/index" | sort | tail -n 1)
+		set -- $L
+		[ "$#" = 3 ] && number_ok "$1" && digits "$2" 8 && [ "$3" = "$K.layer" ] || continue
+		if [ -z "$BESTN" ] || newer "$1" "$BESTN"; then BEST="$U/layers/$3" BESTN=$1; fi
+	done
+	[ -n "$BEST" ] || { echo "no nest offers a layer for $K" >&2; return 1; }
+	uclient-fetch -q -T 60 -O - "$BEST" 2>/dev/null | head -c $((MAX + 1)) > "$W/fetched.layer"
+	[ -s "$W/fetched.layer" ] || { echo "could not fetch $BEST" >&2; return 1; }
+	echo "$W/fetched.layer"
+}
+
+# The file named on the command line, - for stdin, or none (then find_layer). Into W/in.layer
+get_input() {
+	SRC=$1 W=$2
+	case "$SRC" in
+		-)  head -c $((MAX + 1)) > "$W/in.layer" ;;
+		'') read_state || die "this unit has no layer state (/etc/sparrows/layer): its image is older than light updates"
+		    X=$(find_layer "$LAYER_KIND" "$W") || exit 1
+		    [ "$X" = "$W/in.layer" ] || cp "$X" "$W/in.layer" ;;
+		*)  [ -f "$SRC" ] || die "no such file: $SRC"
+		    head -c $((MAX + 1)) "$SRC" > "$W/in.layer" ;;
+	esac
+}
+
+# A lock on fd 9, opened for reading: root and the carrier (user rns) share the store's lock, and an
+# open that fails would end the script. $2 = -n: don't wait
+lock() {
+	[ -e "$1" ] || { : > "$1" && chmod 644 "$1"; } 2>/dev/null
+	[ -r "$1" ] || return 1
+	exec 9< "$1"
+	flock $2 9
+}
+
+workdir() {
+	W=$(mktemp -d "${TMPDIR:-/tmp}/sparrows-layer.XXXXXX") || die "no room in /tmp"
+	trap 'rm -rf "$W"' EXIT INT TERM
+}
+
+# ---------------------------------------------------------------- health: as well as before
+# What holds now, among: dropbear runs; batman has a neighbour; rnsd runs; the Wi-Fi client is
+# connected; an access point runs; RAs are sent (a nest). After an install, each of these that held
+# before must hold again
+facts() {
+	[ -z "${SPARROWS_TEST_FACTS+x}" ] || { echo "$SPARROWS_TEST_FACTS"; return; }
+	F=''
+	pidof dropbear >/dev/null 2>&1 && F="$F ssh"
+	command -v batctl >/dev/null 2>&1 && [ -n "$(batctl n -H 2>/dev/null)" ] && F="$F batman"
+	ps w 2>/dev/null | grep -q '[R]NS.Utilities.rnsd' && F="$F rnsd"
+	iw dev wsta link 2>/dev/null | grep -q Connected && F="$F wsta"
+	pidof hostapd >/dev/null 2>&1 && F="$F ap"
+	pidof odhcpd >/dev/null 2>&1 && F="$F nest"
+	echo "${F# }"
+}
+healthy() {
+	NOW=" $(facts) "
+	for X in $1; do case "$NOW" in *" $X "*) ;; *) return 1 ;; esac; done
+	return 0
+}
+
+reboot_soon() {
+	sync
+	if [ -n "${SPARROWS_REBOOT+x}" ]; then $SPARROWS_REBOOT; return; fi
+	# Away from this shell: an SSH session that ends must not take the reboot with it
+	( trap '' HUP; sleep 4; reboot ) < /dev/null > /dev/null 2>&1 &
+}
+
+# ---------------------------------------------------------------- commands
+
+cmd_status() {
+	if read_state; then
+		say "kind      $LAYER_KIND"
+		say "base      $LAYER_BASE"
+		say "layer     $LAYER_NUMBER ($LAYER_VERSION)"
+	else
+		say "No layer state: this unit's image is older than light updates."
+	fi
+	N=$(ls "$SIGNERS"/[0-9a-f]* 2>/dev/null | wc -l | tr -d ' ')
+	say "signers   $N key(s), $(cat "$SIGNERS/needed" 2>/dev/null || echo 1) needed"
+	[ ! -f "$PENDING" ] || say "PENDING   $(cat "$PENDING" | tr '\n' ' ')(checked after the reboot)"
+	[ ! -d "$PREV" ] || say "previous  $(cat "$PREV/number" 2>/dev/null): sparrows-layer rollback puts it back"
+	[ ! -f "$REFUSED" ] || say "refused   $(cat "$REFUSED") (failed its check)"
+	if [ -d "$STORE" ]; then
+		say "store     $(ls "$STORE"/*.layer 2>/dev/null | wc -l | tr -d ' ') layer(s) kept to pass on ($STORE)"
+	fi
+}
+
+cmd_info() {
+	read_state || { echo "none"; return 1; }
+	echo "$LAYER_KIND $LAYER_BASE $LAYER_NUMBER"
+}
+
+cmd_check() {
+	workdir
+	get_input "$1" "$W"
+	verify "$W/in.layer" "$W" > "$W/why" || die "REFUSED: $(cat "$W/why")"
+	say "layer $NUMBER for $KIND ($VERSION), $(wc -l < "$W/list" | tr -d ' ') files, signed by:$SIGNED_BY"
+	for_me > "$W/why" || { say "Not for this unit: $(cat "$W/why")"; exit 2; }
+	I=0 CH=0
+	while read -r SUM SZ MODE P; do
+		I=$((I + 1))
+		if [ ! -f "$R/$P" ]; then say "  new      /$P"; CH=$((CH + 1))
+		elif ! cmp -s "$W/stage/$I" "$R/$P"; then say "  changed  /$P"; CH=$((CH + 1)); fi
+	done < "$W/list"
+	if [ -f "$FILES" ]; then
+		while read -r P; do listed "$P" "$W/list" || { say "  removed  /$P"; CH=$((CH + 1)); }; done < "$FILES"
+	fi
+	say "OK for this unit: $CH file(s) would change. sparrows-layer install puts it in, then reboots."
+}
+
+cmd_install() {
+	lock "${TMPDIR:-/tmp}/sparrows-layer.lock" -n || die "another sparrows-layer is running"
+	[ ! -f "$PENDING" ] || die "a layer is still waiting for its check after the reboot: wait for it (sparrows-layer status)"
+	workdir
+	get_input "$1" "$W"
+	verify "$W/in.layer" "$W" > "$W/why" || die "REFUSED: $(cat "$W/why")"
+	for_me > "$W/why" || die "REFUSED: $(cat "$W/why")"
+	read_state
+	NEED=$(( $(wc -c < "$W/payload") / 512 + 256 ))       # KiB: the files twice, and room to spare
+	FREE=$(df -k "$R/etc" 2>/dev/null | awk 'NR == 2 { print $4 }')
+	if digits "$FREE" 12 && [ "$FREE" -lt "$NEED" ]; then die "REFUSED: $FREE KiB free, $NEED needed"; fi
+
+	# What it replaces, kept: the files (or that they weren't there), the settings, and the state
+	rm -rf "$PREV"
+	mkdir -p "$PREV/files" || die "cannot keep the previous files"
+	: > "$PREV/absent"
+	{ cut -d ' ' -f 4 "$W/list"; [ ! -f "$FILES" ] || cat "$FILES"; } | sort -u > "$W/touched"
+	while read -r P; do
+		if [ -e "$R/$P" ]; then
+			mkdir -p "$PREV/files/$(dirname "$P")" && cp -p "$R/$P" "$PREV/files/$P" || die "cannot keep /$P"
+		else
+			echo "$P" >> "$PREV/absent"
+		fi
+	done < "$W/touched"
+	cp -a "$R/etc/config" "$PREV/config" || die "cannot keep /etc/config"
+	[ ! -f "$R/etc/banner" ] || cp -p "$R/etc/banner" "$PREV/banner"
+	[ ! -f "$R/etc/sparrows/radios.done" ] || : > "$PREV/radios.done"
+	cp -p "$STATE" "$PREV/state"
+	[ ! -f "$FILES" ] || cp -p "$FILES" "$PREV/layer.files"
+	echo "$LAYER_NUMBER" > "$PREV/number"
+
+	# The new files, each written aside then moved in place; then those the old layer had and this one hasn't
+	I=0
+	while read -r SUM SZ MODE P; do
+		I=$((I + 1))
+		mkdir -p "$R/$(dirname "$P")" && cp "$W/stage/$I" "$R/$P.layer-new" && chmod "$MODE" "$R/$P.layer-new" && \
+			mv -f "$R/$P.layer-new" "$R/$P" || { log "writing /$P failed: putting the previous files back"; restore; die "REFUSED: could not write /$P"; }
+	done < "$W/list"
+	if [ -f "$FILES" ]; then
+		while read -r P; do listed "$P" "$W/list" || rm -f "$R/$P"; done < "$FILES"
+	fi
+	cut -d ' ' -f 4 "$W/list" > "$FILES"
+	write_state "$KIND" "$BASE" "$NUMBER" "$VERSION"
+	# As after a sysupgrade: the radios are set again from the new settings at boot, and the first-boot
+	# files the layer brought run then
+	rm -f "$R/etc/sparrows/radios.done"
+	printf "NUMBER='%s'\nFACTS='%s'\nBOOTS='0'\n" "$NUMBER" "$(facts)" > "$PENDING"
+	log "layer $NUMBER ($VERSION) written, signed by:$SIGNED_BY. Rebooting; then a check of up to $((WAIT / 60)) min"
+	say "Installed layer $NUMBER. The unit reboots now, then checks itself (sparrows-layer status)."
+	reboot_soon
+}
+
+# Everything the last install replaced, back in place (the settings too). No reboot here
+restore() {
+	[ -d "$PREV/files" ] || return 1
+	if [ -f "$FILES" ]; then
+		while read -r P; do [ -e "$PREV/files/$P" ] || rm -f "$R/$P"; done < "$FILES"
+	fi
+	( cd "$PREV/files" && find . -type f ) | sed 's|^\./||' | while read -r P; do
+		mkdir -p "$R/$(dirname "$P")" && cp -p "$PREV/files/$P" "$R/$P"
+	done
+	while read -r P; do [ -z "$P" ] || rm -f "$R/$P"; done < "$PREV/absent"
+	if [ -d "$PREV/config" ]; then rm -rf "$R/etc/config" && cp -a "$PREV/config" "$R/etc/config"; fi
+	[ ! -f "$PREV/banner" ] || cp -p "$PREV/banner" "$R/etc/banner"
+	[ ! -f "$PREV/radios.done" ] || : > "$R/etc/sparrows/radios.done"
+	[ ! -f "$PREV/state" ] || cp -p "$PREV/state" "$STATE"
+	if [ -f "$PREV/layer.files" ]; then cp -p "$PREV/layer.files" "$FILES"; else rm -f "$FILES"; fi
+	return 0
+}
+
+roll_back() {
+	read_state
+	BAD="$LAYER_KIND $LAYER_NUMBER"
+	restore || die "nothing to put back"
+	[ -z "$1" ] || echo "$BAD" > "$REFUSED"
+	rm -rf "$PREV" "$PENDING"
+	log "layer ${BAD#* } taken out${1:+: $1}. Back to $(read_state && echo "$LAYER_NUMBER"), rebooting"
+	reboot_soon
+}
+
+cmd_rollback() {
+	[ -d "$PREV/files" ] || die "nothing to put back: no layer was installed since the last image"
+	roll_back ''
+}
+
+cmd_boot() {
+	[ -f "$PENDING" ] || return 0
+	NUMBER=$(sed -n "s/^NUMBER='\([0-9]*\)'$/\1/p" "$PENDING")
+	FACTS=$(sed -n "s/^FACTS='\([a-z ]*\)'$/\1/p" "$PENDING")
+	BOOTS=$(sed -n "s/^BOOTS='\([0-9]*\)'$/\1/p" "$PENDING")
+	digits "$BOOTS" 3 || BOOTS=9
+	BOOTS=$((BOOTS + 1))
+	printf "NUMBER='%s'\nFACTS='%s'\nBOOTS='%s'\n" "$NUMBER" "$FACTS" "$BOOTS" > "$PENDING"
+	[ "$BOOTS" -le 2 ] || { roll_back "the unit restarted before its check ended"; return; }
+	log "layer $NUMBER: checking for up to $((WAIT / 60)) min that the unit is as before ($FACTS)"
+	T=0
+	while [ "$T" -le "$WAIT" ]; do
+		if healthy "$FACTS"; then
+			rm -f "$PENDING"
+			log "layer $NUMBER kept: the unit is as before ($FACTS)"
+			return 0
+		fi
+		sleep "$STEP"; T=$((T + STEP))
+	done
+	roll_back "after $((WAIT / 60)) min, missing: $(for X in $FACTS; do case " $(facts) " in *" $X "*) ;; *) printf '%s ' "$X" ;; esac; done)"
+}
+
+cmd_store() {
+	[ -d "$STORE" ] || mkdir -p "$STORE" || die "no store here"
+	workdir
+	get_input "${1:--}" "$W"
+	verify "$W/in.layer" "$W" > "$W/why" || die "REFUSED: $(cat "$W/why")"
+	lock "${TMPDIR:-/tmp}/sparrows-layer-store.lock" || die "the store is busy"
+	OLD=$(awk -v k="$KIND" '$1 == k { print $2 }' "$STORE/index.txt" 2>/dev/null)
+	if [ -n "$OLD" ] && ! newer "$NUMBER" "$OLD"; then
+		say "kept already: $KIND $OLD (this one is $NUMBER)"; exit 3
+	fi
+	N=$(ls "$STORE"/*.layer 2>/dev/null | wc -l | tr -d ' ')
+	[ -n "$OLD" ] || [ "$N" -lt 64 ] || die "REFUSED: the store already holds 64 kinds of units"
+	cp "$W/in.layer" "$STORE/.$KIND.new" && mv -f "$STORE/.$KIND.new" "$STORE/$KIND.layer" || die "could not keep it"
+	# The index: kind, number, size, file. Read by the stations (HTTP) and the carrier (Reticulum)
+	for X in "$STORE"/*.layer; do
+		[ -f "$X" ] || continue
+		H=$(head -c 64 "$X" | head -n 1)
+		K=$(tail -c +$(( ${#H} + 1 + 1 )) "$X" | head -c 4096 | sed -n 's/^kind //p' | head -n 1)
+		N=$(tail -c +$(( ${#H} + 1 + 1 )) "$X" | head -c 4096 | sed -n 's/^number //p' | head -n 1)
+		[ "$X" = "$STORE/$K.layer" ] && printf '%s %s %s %s\n' "$K" "$N" "$(wc -c < "$X" | tr -d ' ')" "$K.layer"
+	done > "$STORE/.index.new"
+	mv -f "$STORE/.index.new" "$STORE/index.txt"
+	if id rns >/dev/null 2>&1 && [ "$(id -u)" = 0 ]; then chown -R rns:rns "$STORE" 2>/dev/null; fi
+	chmod 755 "$STORE"; chmod 644 "$STORE"/*.layer "$STORE/index.txt"
+	log "kept to pass on: layer $NUMBER for $KIND, signed by:$SIGNED_BY"
+	say "kept: $KIND $NUMBER"
+}
+
+cmd_allowed() {
+	while IFS= read -r P; do
+		P=${P#/}
+		if path_ok "$P" && allowed "$P"; then echo "$P"; fi
+	done
+}
+
+case "${1:-}" in
+	status)   cmd_status ;;
+	info)     cmd_info ;;
+	check)    cmd_check "${2:-}" ;;
+	install)  cmd_install "${2:-}" ;;
+	rollback) cmd_rollback ;;
+	store)    cmd_store "${2:-}" ;;
+	boot)     cmd_boot ;;
+	allowed)  cmd_allowed ;;
+	*)        sed -n '2,23s/^# \{0,1\}//p' "$0"; exit 1 ;;
+esac

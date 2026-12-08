@@ -43,6 +43,9 @@ REL=$( [ -f /etc/openwrt_release ] && . /etc/openwrt_release; echo "${DISTRIB_DE
 # "git log <version>.." shows what changed since
 SPARROWS_VERSION=$( [ -f /etc/sparrows/version ] && . /etc/sparrows/version; echo "${SPARROWS_VERSION:-unversioned}")
 REL="$REL, Sparrows $SPARROWS_VERSION"
+# The light update it runs (sparrows-layer): the number of the build its Sparrows files come from
+LAYER=$( [ -f /etc/sparrows/version ] && . /etc/sparrows/version; echo "${LAYER:-}")
+[ -z "$LAYER" ] || REL="$REL, layer $LAYER"
 [ -z "$HINT" ] || HINT="Useful here:${HINT# }"
 sed -e "s|@NAME@|$ROLE-$ID|" -e "s|@ROLE@|$WHAT|" -e "s|@RELEASE@|$REL|" -e "s|@HINT@|$HINT|" \
 	/etc/sparrows/banner > /etc/banner
@@ -92,5 +95,9 @@ uci set network.lan.proto='dhcpv6'
 uci set network.lan.reqaddress='none'
 uci set network.lan.reqprefix='no'
 uci commit network
+
+# --- Light updates: the check at boot after a layer is installed (sparrows-layer). It ends at once
+# when no layer waits for its check
+[ ! -x /etc/init.d/sparrows-layer ] || /etc/init.d/sparrows-layer enable
 
 exit 0
