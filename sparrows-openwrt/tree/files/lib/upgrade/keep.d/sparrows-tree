@@ -2,3 +2,5 @@
 /etc/nomadnetwork/storage/identity
 /etc/nomadnetwork/guestbook.txt
 /etc/nomadnetwork/own/
+/etc/sparrows/carrier/
+/etc/sparrows/layers/

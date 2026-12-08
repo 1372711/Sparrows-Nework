@@ -1,0 +1,254 @@
+#!/usr/bin/python3
+# sparrows-layerd: the carrier of light updates on a tree or a nest (Sparrows Tao, "Light updates").
+# It keeps the newest layer of each kind of unit in /etc/sparrows/layers, and passes them on over
+# Reticulum: nest to nest, tree to tree, village to village, over any medium Reticulum uses.
+#
+#   - It announces "sparrows.layers" with the newest number it holds and a short hash of its list, and
+#     nothing else: no unit name, no owner.
+#   - When it hears another carrier whose list differs, it links to it, asks its list (/index), and
+#     fetches each layer newer than its own (/get). Each one goes through  sparrows-layer store, which
+#     checks the signatures, the list and every file's sha256, as a unit does before installing. A
+#     layer that fails is never kept, never passed on, and not asked again from that carrier for 6 h.
+#   - It answers anyone's /index and /get with what it keeps: layers are public, signed, and hold no
+#     secret.
+# It never installs anything: a unit installs its own kind with  sparrows-layer install.
+# A nest also serves the same folder over HTTP (/layers/), for the stations that don't run Reticulum.
+# Runs as user rns, through the unit's rnsd (shared instance), like lxmd and nomadnet.
+# Status: NOT YET TESTED on a unit. Tried on 2026-12-08 on a laptop: two Reticulum instances linked by
+# TCP, a layer handed to one, fetched and checked by the other, a forged one refused.
+import hashlib, os, random, re, subprocess, sys, threading, time
+
+sys.path.insert(0, "/usr/lib/sparrows/python")
+import RNS
+from RNS.vendor import umsgpack
+
+RNSDIR = os.environ.get("SPARROWS_RNS", "/etc/reticulum")
+STORE = os.environ.get("SPARROWS_LAYERS", "/etc/sparrows/layers")
+IDENTITY = os.environ.get("SPARROWS_CARRIER_ID", "/etc/sparrows/carrier/identity")
+LAYER_TOOL = os.environ.get("SPARROWS_LAYER_TOOL", "/usr/sbin/sparrows-layer")
+APP, ASPECT = "sparrows", "layers"
+MAX = 4 * 1024 * 1024
+EVERY = int(os.environ.get("SPARROWS_CARRIER_EVERY", "1800"))   # announce every 30 min (and on change)
+COOLDOWN = int(os.environ.get("SPARROWS_CARRIER_COOLDOWN", "600"))  # one sync per carrier per 10 min
+PER_HOUR = 12                                    # at most 12 syncs an hour, whoever announces
+BAD_HOLD = 6 * 3600                              # a carrier that gave a bad layer: not asked again for 6 h
+RE_KIND = re.compile(r"^[a-z][A-Za-z0-9._,+-]*@[A-Za-z0-9_][A-Za-z0-9._,+-]*$")
+RE_NUMBER = re.compile(r"^[0-9]{14}$")
+
+
+def log(msg):
+    subprocess.run(["logger", "-t", "sparrows-layerd", msg])
+    print(msg, flush=True)
+
+
+def index():
+    """What the store holds: {kind: (number, size)}, from the index sparrows-layer store writes"""
+    out = {}
+    try:
+        lines = open(os.path.join(STORE, "index.txt")).read().splitlines()
+    except OSError:
+        return out
+    for line in lines[:64]:
+        f = line.split()
+        if len(f) == 4 and RE_KIND.match(f[0]) and RE_NUMBER.match(f[1]) and f[2].isdigit() and f[3] == f[0] + ".layer":
+            out[f[0]] = (f[1], int(f[2]))
+    return out
+
+
+def digest(idx):
+    text = "".join("%s %s\n" % (k, idx[k][0]) for k in sorted(idx))
+    return hashlib.sha256(text.encode()).digest()[:8]
+
+
+class Carrier:
+    def __init__(self):
+        self.ident = self.identity()
+        self.dest = RNS.Destination(self.ident, RNS.Destination.IN, RNS.Destination.SINGLE, APP, ASPECT)
+        self.dest.set_max_request_size(256)
+        self.dest.register_request_handler("/index", self.serve_index, RNS.Destination.ALLOW_ALL)
+        self.dest.register_request_handler("/get", self.serve_get, RNS.Destination.ALLOW_ALL)
+        self.aspect_filter = APP + "." + ASPECT
+        RNS.Transport.register_announce_handler(self)
+        self.queue = []                            # carriers to sync with, in order
+        self.last = {}                             # carrier -> last sync time
+        self.bad = {}                              # (carrier, kind, number) -> time it failed
+        self.syncs = []                            # times of the syncs of the last hour
+        self.wake = threading.Event()
+        self.announce_at = time.time() + random.uniform(30, 120)
+
+    @staticmethod
+    def identity():
+        if os.path.isfile(IDENTITY):
+            return RNS.Identity.from_file(IDENTITY)
+        os.makedirs(os.path.dirname(IDENTITY), mode=0o700, exist_ok=True)
+        ident = RNS.Identity()
+        old = os.umask(0o077)
+        ident.to_file(IDENTITY)
+        os.umask(old)
+        return ident
+
+    # ------------------------------------------------------------ answering others
+
+    def serve_index(self, path, data, request_id, remote_identity, requested_at):
+        return umsgpack.packb([[k, n, s] for k, (n, s) in sorted(index().items())])
+
+    def serve_get(self, path, data, request_id, remote_identity, requested_at):
+        kind = data.decode("ascii", "replace") if isinstance(data, bytes) else str(data or "")
+        if not RE_KIND.match(kind) or kind not in index():
+            return None
+        try:
+            with open(os.path.join(STORE, kind + ".layer"), "rb") as f:
+                return f.read(MAX + 1)[:MAX]
+        except OSError:
+            return None
+
+    def announce(self):
+        idx = index()
+        newest = max((n for n, s in idx.values()), default="0" * 14)
+        try:
+            self.dest.announce(app_data=umsgpack.packb([1, newest, digest(idx)]))
+        except Exception as e:                    # rnsd restarting: the next one goes through
+            log("announce failed (%s): trying again later" % type(e).__name__)
+        self.announce_at = time.time() + EVERY + random.uniform(0, 120)
+
+    # ------------------------------------------------------------ hearing others
+
+    def received_announce(self, destination_hash, announced_identity, app_data):
+        if destination_hash == self.dest.hash:
+            return
+        try:
+            v, newest, their = umsgpack.unpackb(app_data)
+            if v != 1 or not RE_NUMBER.match(newest) or not isinstance(their, bytes):
+                return
+        except Exception:
+            return
+        if their == digest(index()) or destination_hash in self.queue or len(self.queue) >= 16:
+            return
+        if time.time() - self.last.get(destination_hash, 0) < COOLDOWN:
+            return
+        self.queue.append(destination_hash)
+        self.wake.set()
+
+    def wait_for(self, check, timeout):
+        end = time.time() + timeout
+        while time.time() < end:
+            if check():
+                return True
+            time.sleep(0.25)
+        return check()
+
+    def request(self, link, path, data, max_size, timeout):
+        r = link.request(path, data, timeout=timeout, max_response_size=max_size)
+        if not r:
+            return None
+        self.wait_for(lambda: r.get_status() in (RNS.RequestReceipt.READY, RNS.RequestReceipt.FAILED), timeout + 5)
+        return r.get_response() if r.get_status() == RNS.RequestReceipt.READY else None
+
+    def sync(self, dh):
+        now = time.time()
+        self.last[dh] = now
+        self.syncs = [t for t in self.syncs if now - t < 3600] + [now]
+        if not RNS.Transport.has_path(dh):
+            RNS.Transport.request_path(dh)
+            if not self.wait_for(lambda: RNS.Transport.has_path(dh), 30):
+                return
+        ident = RNS.Identity.recall(dh)
+        if not ident:
+            return
+        link = RNS.Link(RNS.Destination(ident, RNS.Destination.OUT, RNS.Destination.SINGLE, APP, ASPECT))
+        try:
+            if not self.wait_for(lambda: link.status == RNS.Link.ACTIVE, 30):
+                return
+            raw = self.request(link, "/index", None, 16384, 60)
+            if raw is None:
+                return
+            theirs = umsgpack.unpackb(raw)
+            mine = index()
+            got = 0
+            for entry in theirs[:64]:
+                if not (isinstance(entry, list) and len(entry) == 3):
+                    continue
+                kind, number, size = entry
+                if not (isinstance(kind, str) and RE_KIND.match(kind) and isinstance(number, str)
+                        and RE_NUMBER.match(number) and isinstance(size, int) and 0 < size <= MAX):
+                    continue
+                if kind in mine and number <= mine[kind][0]:
+                    continue
+                if now - self.bad.get((dh, kind, number), 0) < BAD_HOLD:
+                    continue
+                data = self.request(link, "/get", kind.encode(), MAX, 900)
+                if not isinstance(data, bytes) or len(data) > MAX:
+                    continue
+                if self.keep(data, kind, number):
+                    got += 1
+                else:
+                    self.bad[(dh, kind, number)] = time.time()
+            if got:
+                log("%d layer(s) taken from carrier %s" % (got, RNS.prettyhexrep(dh)))
+                self.announce_at = min(self.announce_at, time.time() + random.uniform(10, 60))
+        finally:
+            link.teardown()
+
+    def keep(self, data, kind, number):
+        """sparrows-layer store checks it as a unit would, and keeps it if it is newer"""
+        tmp = os.path.join(STORE, ".incoming-%s" % os.urandom(6).hex())
+        try:
+            with open(tmp, "wb") as f:
+                f.write(data)
+            r = subprocess.run([LAYER_TOOL, "store", tmp], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        if r.returncode == 0:
+            return True
+        if r.returncode == 3:                      # kept already (newer one here meanwhile): not bad
+            return True
+        log("layer %s %s refused: %s" % (kind, number, r.stdout.strip().splitlines()[-1] if r.stdout.strip() else "?"))
+        return False
+
+    def run(self):
+        log("carrier %s: %d layer(s) kept" % (RNS.prettyhexrep(self.dest.hash), len(index())))
+        seen = None
+        while True:
+            # The store changed (a layer handed over by the admin, or taken from another carrier)
+            try:
+                m = os.stat(os.path.join(STORE, "index.txt")).st_mtime
+            except OSError:
+                m = None
+            if seen is not None and m != seen:
+                self.announce_at = min(self.announce_at, time.time() + random.uniform(5, 30))
+            seen = m
+            if time.time() >= self.announce_at:
+                self.announce()
+            while self.queue and len([t for t in self.syncs if time.time() - t < 3600]) < PER_HOUR:
+                dh = self.queue.pop(0)
+                try:
+                    self.sync(dh)
+                except Exception as e:
+                    log("sync with %s failed (%s)" % (RNS.prettyhexrep(dh), type(e).__name__))
+            self.wake.wait(20)
+            self.wake.clear()
+
+
+def main():
+    os.makedirs(STORE, exist_ok=True)
+    try:
+        RNS.Reticulum(configdir=RNSDIR, require_shared_instance=True)
+    except Exception as e:
+        # rnsd not up yet. Reticulum starts once per program: wait, then start again as a new program
+        # (the door's lesson, 2026-12-07)
+        if not os.environ.get("SPARROWS_CARRIER_WAITING"):
+            log("waiting for the unit's rnsd (%s): trying again every 20 s" % type(e).__name__)
+        time.sleep(20)
+        os.environ["SPARROWS_CARRIER_WAITING"] = "1"
+        os.execv(sys.executable, [sys.executable] + sys.argv)
+    Carrier().run()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "id":
+        print(RNS.hexrep(RNS.Destination.hash(Carrier.identity(), APP, ASPECT), delimit=False))
+    else:
+        main()

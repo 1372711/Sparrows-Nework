@@ -91,6 +91,11 @@ uci set uhttpd.sparrows.max_requests='10'
 [ -f /etc/uci-defaults/95-sparrows-ui ] || uci -q delete uhttpd.main
 uci commit uhttpd
 
+# --- Light updates: the layers this nest keeps (sparrows-layerd), served at http://sparrows.lan/layers/
+# for the stations that don't run Reticulum (sparrows-layer install fetches its own kind there) ---
+mkdir -p /etc/sparrows/layers
+ln -sfn /etc/sparrows/layers /www/sparrows/layers
+
 # --- Message store: lxmd as propagation node, as user rns (made in 90-sparrows-station) ---
 mkdir -p /etc/lxmd && chown rns:rns /etc/lxmd
 /etc/init.d/lxmd enable

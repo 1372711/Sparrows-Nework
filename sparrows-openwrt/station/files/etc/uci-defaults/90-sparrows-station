@@ -66,6 +66,8 @@ if [ "$RETICULUM" = 1 ]; then
 	chown -R rns:rns /etc/reticulum /etc/nomadnetwork
 	/etc/init.d/rnsd enable
 	/etc/init.d/nomadnet enable
+	# Light updates: the carrier keeps the newest layers and passes them on over Reticulum
+	[ ! -x /etc/init.d/sparrows-layerd ] || /etc/init.d/sparrows-layerd enable
 fi
 
 exit 0
