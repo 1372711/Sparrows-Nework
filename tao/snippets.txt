@@ -28,6 +28,7 @@ cd sparrows-openwrt && mkdir -p keys secrets
 #          sparrows-openwrt/home/          the locked /home of a Pi that runs Reticulum
 #          sparrows-openwrt/ui/ devices/   web interface files, devices that need more than a line
 #          sparrows-openwrt/trust/         OpenWrt's public keys, to check its signature
+#          sparrows-openwrt/signer/        sparrows-sign: signer keys and signed light updates (layers)
 cd sparrows-openwrt
 cp ~/.ssh/id_ed25519.pub keys/admin.pub                    # the build refuses to run without a key
 printf "COUNTRY='DE'\n" > local.conf                        # where the units stand (ISO 3166): its radio rules apply
@@ -261,6 +262,40 @@ sysupgrade -v /tmp/fw.bin       # keeps the config and the role, reboots (+ 60 s
 # A Pi with a locked /home: check the image first, and open /home again after the reboot
 sparrows-home check-image /tmp/fw.bin   # OK, or REFUSED if it would reach /home
 ./build.sh unlock <unit address>        # on the admin laptop, once the unit is back
+### layer
+# Not yet tested on a unit. ---- On the admin laptop, once: a signer key, then a full image ----
+sudo apt install python3-cryptography          # sparrows-sign needs it (the builder's container has it)
+./build.sh layer key                           # secrets/signer.key (back it up offline), keys/signers/<fp>
+./build.sh all                                 # images that trust it: update each unit once (sysupgrade)
+
+# ---- Each light update: commit, then the layers of every line (or some: perch, 1 3...) ----
+git commit -am "What changed, why, and tested or not"
+./build.sh layer                               # build/layers/<number>/<kind>.layer, signed
+./build.sh layer show                          # each one: kind, number, files, who signed
+# With keys/signers/needed = 2: give the folder to the second signer, who runs on their laptop,
+# on the same commit and with the same local.conf country:
+./build.sh layer cosign <folder>               # rebuilds, compares, signs only what comes out the same
+
+# One unit, over SSH: it checks, installs, reboots, then checks itself
+./build.sh layer send <unit address>
+# Or hand them to a nest or a tree: kept there, passed on over Reticulum to the other nests and trees
+./build.sh layer drop <nest address>
+
+# ---- On a unit ----
+sparrows-layer status                          # kind, base, layer number, a check waiting
+sparrows-layer check                           # the newest it can reach (its store, else a nest), nothing changed
+sparrows-layer install                         # then it reboots; within 10 min it keeps it or goes back
+logread -e sparrows-layer                      # "kept: the unit is as before", or why it went back
+cat /etc/sparrows/version                      # LAYER= the build its Sparrows files come from
+
+# On a nest or a tree: what it keeps and passes on
+cat /etc/sparrows/layers/index.txt; logread -e sparrows-layerd
+# From a laptop on the village: a nest serves them to the stations
+curl http://sparrows.lan/layers/index.txt
+
+# Undo: the previous layer back (its files and /etc/config), then a reboot
+sparrows-layer rollback
+# A layer that hangs the boot: failsafe mode, as with a bad image
 ### kit
 # On the village, no Internet needed: from a nest (or the Sparrows page of a tree, in Nomad Network)
 wget http://sparrows.lan/kit/sparrows-kit.tar.gz http://sparrows.lan/kit/sparrows-kit.tar.gz.sha256
