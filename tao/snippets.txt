@@ -520,14 +520,16 @@ sparrows-home status                        # Pi nest or tree: is /home open? (s
 firstboot && reboot
 ### home-approvers
 # Accept tested on a nest and a tree (2026-11-28, again 2026-12-05). Reject and erase: on a laptop only.
+# Post-quantum (2026-12-08): tried on a laptop only, NOT YET TESTED on a unit.
 # ---- Each approver, once, on the laptop or phone (Termux) they will answer from ----
-python3 -m pip install rns==1.6.1            # the version the units run (tree/role.conf)
+python3 -m pip install rns==1.6.1 "cryptography>=49"   # Reticulum as on the units; cryptography 49+: ML-KEM
 cp sparrows-openwrt/approver/sparrows-approve ~/ && chmod +x ~/sparrows-approve
-~/sparrows-approve id                        # prints a public key: give it to the admin
-# Back up ~/.sparrows-approver/identity offline: it is a key to every unit you approve for
+~/sparrows-approve id                        # prints your line: give all of it to the admin
+#   <128 hex characters> pq1:<1664 characters>   (no pq1: part: cryptography older than 49, see what it says)
+# Back up ~/.sparrows-approver/ offline (identity and mlkem): together they open every unit you approve for
 
-# ---- The admin laptop: the keys, one per line, no names ----
-nano keys/approvers.txt                      # or let ./build.sh ask for them once
+# ---- The admin laptop: one line per approver, as it was given, no names ----
+nano keys/approvers.txt                      # or let ./build.sh ask for them once, or the builder page
 ./build.sh nest                              # or tree: the images carry the approvers
 ./build.sh home <unit address>               # a new /home: sealed for them, prints the door address
 ./build.sh approvers <unit address>          # a /home set up before it had approvers
@@ -541,7 +543,10 @@ nano keys/approvers.txt                      # or let ./build.sh ask for them on
 
 # Verify on the unit
 sparrows-home status                         # LOCKED ... or an approver's yes (door <address>)
-ls /etc/sparrows/door/sealed/                # one sealed copy per approver
+ls -l /etc/sparrows/door/sealed/             # one sealed copy per approver: 128 bytes, or 1252 post-quantum
+openssl list -kem-algorithms | grep -i ml-kem   # the unit can do ML-KEM (OpenSSL 3.5, openssl-util)
+logread -e sparrows-home | grep sealed       # "unlock key sealed for 2 approver(s), 2 of them post-quantum"
+logread -e sparrows-door | tail -n 5         # "no ML-KEM on this unit": Reticulum's keys only
 cryptsetup token export --token-id 7 /dev/mmcblk0p3 | head -c 80; echo   # the door's copy in /home's header
 /etc/init.d/sparrows-door status             # running while /home is locked
 logread -e sparrows-door                     # "asks to open /home", then "said yes: /home is open"
