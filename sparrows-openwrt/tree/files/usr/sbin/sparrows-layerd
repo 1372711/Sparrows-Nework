@@ -1,22 +1,30 @@
 #!/usr/bin/python3
 # sparrows-layerd: the carrier of light updates on a tree or a nest (Sparrows Tao, "Light updates").
 # It keeps the newest layer of each kind of unit in /etc/sparrows/layers, and passes them on over
-# Reticulum: nest to nest, tree to tree, village to village, over any medium Reticulum uses.
+# Reticulum to the other nests and trees that trust the same signers (the same village, or villages
+# that share signers), over any medium Reticulum uses.
 #
-#   - It announces "sparrows.layers" with the newest number it holds and a short hash of its list, and
-#     nothing else: no unit name, no owner.
-#   - When it hears another carrier whose list differs, it links to it, asks its list (/index), and
-#     fetches each layer newer than its own (/get). Each one goes through  sparrows-layer store, which
-#     checks the signatures, the list and every file's sha256, as a unit does before installing. A
-#     layer that fails is never kept, never passed on, and not asked again from that carrier for 6 h.
-#   - It answers anyone's /index and /get with what it keeps: layers are public, signed, and hold no
-#     secret.
-# It never installs anything: a unit installs its own kind with  sparrows-layer install.
-# A nest also serves the same folder over HTTP (/layers/), for the stations that don't run Reticulum.
+# Every byte counts (Zen of Reticulum, "Cost Of A Byte"): over a LoRa flyway, airtime is scarce and
+# shared. So:
+#   - It announces "sparrows.layers" when its store changes, and otherwise every 6 hours. An announce
+#     holds the newest number it keeps and an 8-byte hash of its list: no unit name, no owner.
+#   - When it hears a carrier whose list differs from the one it last synced with, it asks its index
+#     (/index), which says who signed each layer. It skips any layer its own signers don't cover: another
+#     village's layers are never downloaded.
+#   - For the layers it wants, it fetches their signed lists first (/lists, compressed) and checks their
+#     signatures (sparrows-layer signed). A forged list costs no more than itself.
+#   - Then it fetches only the files it doesn't hold yet, by their sha256 (/files, compressed together).
+#     Most files are the same in every kind of unit, and a fix changes few of them: they cross once.
+#   - It puts each layer back together and gives it to  sparrows-layer store, which checks it all again
+#     as a unit does before installing. A layer that fails is never kept, never passed on, and not asked
+#     again from that carrier for 6 h. 12 syncs an hour at most.
+#   - It answers anyone's /index, /lists and /files with what it keeps: layers are public, signed, and
+#     hold no secret. It never installs anything: a unit installs its own kind with sparrows-layer install.
+# A nest also serves the same folder over HTTP (/layers/), for the stations that don't run Reticulum:
+# that is local Wi-Fi, so they take whole layers there.
 # Runs as user rns, through the unit's rnsd (shared instance), like lxmd and nomadnet.
-# Status: NOT YET TESTED on a unit. Tried on 2026-12-08 on a laptop: two Reticulum instances linked by
-# TCP, a layer handed to one, fetched and checked by the other, a forged one refused.
-import hashlib, os, random, re, subprocess, sys, threading, time
+# Status: NOT YET TESTED on a unit. Tried on 2026-12-08 on a laptop with Reticulum 1.6.1: see the Tao.
+import hashlib, os, random, re, subprocess, sys, threading, time, zlib
 
 sys.path.insert(0, "/usr/lib/sparrows/python")
 import RNS
@@ -24,16 +32,21 @@ from RNS.vendor import umsgpack
 
 RNSDIR = os.environ.get("SPARROWS_RNS", "/etc/reticulum")
 STORE = os.environ.get("SPARROWS_LAYERS", "/etc/sparrows/layers")
+SIGNERS = os.environ.get("SPARROWS_SIGNERS", "/etc/sparrows/signers")
 IDENTITY = os.environ.get("SPARROWS_CARRIER_ID", "/etc/sparrows/carrier/identity")
 LAYER_TOOL = os.environ.get("SPARROWS_LAYER_TOOL", "/usr/sbin/sparrows-layer")
 APP, ASPECT = "sparrows", "layers"
 MAX = 4 * 1024 * 1024
-EVERY = int(os.environ.get("SPARROWS_CARRIER_EVERY", "1800"))   # announce every 30 min (and on change)
+EVERY = int(os.environ.get("SPARROWS_CARRIER_EVERY", "21600"))     # announce every 6 h (and on change)
 COOLDOWN = int(os.environ.get("SPARROWS_CARRIER_COOLDOWN", "600"))  # one sync per carrier per 10 min
+NUDGE_GAP = 900                                  # a newcomer behind us: one announce, 15 min apart at most
 PER_HOUR = 12                                    # at most 12 syncs an hour, whoever announces
 BAD_HOLD = 6 * 3600                              # a carrier that gave a bad layer: not asked again for 6 h
+BATCH_FILES, BATCH_BYTES = 64, 512 * 1024        # one /files request
 RE_KIND = re.compile(r"^[a-z][A-Za-z0-9._,+-]*@[A-Za-z0-9_][A-Za-z0-9._,+-]*$")
 RE_NUMBER = re.compile(r"^[0-9]{14}$")
+RE_FP = re.compile(r"^[0-9a-f]{16}$")
+RE_SHA = re.compile(r"^[0-9a-f]{64}$")
 
 
 def log(msg):
@@ -42,7 +55,7 @@ def log(msg):
 
 
 def index():
-    """What the store holds: {kind: (number, size)}, from the index sparrows-layer store writes"""
+    """What the store holds: {kind: (number, size, [signer fingerprints])}, from sparrows-layer store's index"""
     out = {}
     try:
         lines = open(os.path.join(STORE, "index.txt")).read().splitlines()
@@ -50,8 +63,9 @@ def index():
         return out
     for line in lines[:64]:
         f = line.split()
-        if len(f) == 4 and RE_KIND.match(f[0]) and RE_NUMBER.match(f[1]) and f[2].isdigit() and f[3] == f[0] + ".layer":
-            out[f[0]] = (f[1], int(f[2]))
+        if len(f) in (4, 5) and RE_KIND.match(f[0]) and RE_NUMBER.match(f[1]) and f[2].isdigit() and f[3] == f[0] + ".layer":
+            fps = [x for x in f[4].split(",") if RE_FP.match(x)] if len(f) == 5 else []
+            out[f[0]] = (f[1], int(f[2]), fps)
     return out
 
 
@@ -60,17 +74,83 @@ def digest(idx):
     return hashlib.sha256(text.encode()).digest()[:8]
 
 
+def trust():
+    """The signers this unit trusts (its image's keys) and how many must have signed"""
+    try:
+        fps = {n for n in os.listdir(SIGNERS) if RE_FP.match(n)}
+    except OSError:
+        fps = set()
+    try:
+        needed = int(open(os.path.join(SIGNERS, "needed")).read().strip())
+    except (OSError, ValueError):
+        needed = 1
+    return fps, max(1, min(needed, 9))
+
+
+def files_of(man):
+    """The (sha256, size) of each file a signed list names, in payload order"""
+    out = []
+    for ln in man.decode("ascii", "replace").split("\n"):
+        f = ln.split(" ")
+        if len(f) == 5 and f[0] == "f" and RE_SHA.match(f[1]) and f[2].isdigit():
+            out.append((f[1], int(f[2])))
+    return out
+
+
+def parts(path):
+    """A kept layer's signed list, signatures, and where its payload starts"""
+    with open(path, "rb") as fh:
+        head = fh.read(64)
+        nl = head.find(b"\n")
+        h = head[:nl].split() if nl > 0 else []
+        if len(h) != 5 or h[:2] != [b"sparrows-layer", b"1"] or not all(x.isdigit() for x in h[2:]):
+            return None
+        m, s = int(h[2]), int(h[3])
+        fh.seek(nl + 1)
+        man = fh.read(m)
+        sigs = fh.read(s)
+    return man, sigs, nl + 1 + m + s
+
+
+def held():
+    """Every file the kept layers hold, by its sha256: (layer file, offset, size)"""
+    out = {}
+    for name in os.listdir(STORE) if os.path.isdir(STORE) else []:
+        if not name.endswith(".layer") or name.startswith("."):
+            continue
+        p = os.path.join(STORE, name)
+        try:
+            man, sigs, off = parts(p)
+        except (OSError, TypeError):
+            continue
+        for sha, size in files_of(man):
+            out.setdefault(sha, (p, off, size))
+            off += size
+    return out
+
+
+def read_file(where):
+    p, off, size = where
+    with open(p, "rb") as fh:
+        fh.seek(off)
+        return fh.read(size)
+
+
 class Carrier:
     def __init__(self):
         self.ident = self.identity()
         self.dest = RNS.Destination(self.ident, RNS.Destination.IN, RNS.Destination.SINGLE, APP, ASPECT)
-        self.dest.set_max_request_size(256)
+        self.dest.set_max_request_size(4096)
         self.dest.register_request_handler("/index", self.serve_index, RNS.Destination.ALLOW_ALL)
-        self.dest.register_request_handler("/get", self.serve_get, RNS.Destination.ALLOW_ALL)
+        self.dest.register_request_handler("/lists", self.serve_lists, RNS.Destination.ALLOW_ALL)
+        self.dest.register_request_handler("/files", self.serve_files, RNS.Destination.ALLOW_ALL)
         self.aspect_filter = APP + "." + ASPECT
         RNS.Transport.register_announce_handler(self)
-        self.queue = []                            # carriers to sync with, in order
+        self.queue = []                            # (carrier, its list's hash), in order
         self.last = {}                             # carrier -> last sync time
+        self.synced = {}                           # carrier -> its list's hash when last synced in full
+        self.nudged = set()                        # newcomers we announced for once
+        self.nudge_at = 0
         self.bad = {}                              # (carrier, kind, number) -> time it failed
         self.syncs = []                            # times of the syncs of the last hour
         self.wake = threading.Event()
@@ -90,26 +170,50 @@ class Carrier:
     # ------------------------------------------------------------ answering others
 
     def serve_index(self, path, data, request_id, remote_identity, requested_at):
-        return umsgpack.packb([[k, n, s] for k, (n, s) in sorted(index().items())])
+        return umsgpack.packb([[k, n, s, [bytes.fromhex(x) for x in fps]] for k, (n, s, fps) in sorted(index().items())])
 
-    def serve_get(self, path, data, request_id, remote_identity, requested_at):
-        kind = data.decode("ascii", "replace") if isinstance(data, bytes) else str(data or "")
-        if not RE_KIND.match(kind) or kind not in index():
-            return None
+    def serve_lists(self, path, data, request_id, remote_identity, requested_at):
         try:
-            with open(os.path.join(STORE, kind + ".layer"), "rb") as f:
-                return f.read(MAX + 1)[:MAX]
-        except OSError:
+            kinds = umsgpack.unpackb(data)
+        except Exception:
             return None
+        if not isinstance(kinds, list):
+            return None
+        idx, out = index(), []
+        for k in kinds[:64]:
+            if isinstance(k, str) and RE_KIND.match(k) and k in idx:
+                try:
+                    man, sigs, off = parts(os.path.join(STORE, k + ".layer"))
+                    out.append([k, man, sigs])
+                except (OSError, TypeError):
+                    pass
+        return zlib.compress(umsgpack.packb(out), 9)
+
+    def serve_files(self, path, data, request_id, remote_identity, requested_at):
+        try:
+            want = umsgpack.unpackb(data)
+        except Exception:
+            return None
+        if not isinstance(want, list) or len(want) > BATCH_FILES:
+            return None
+        have, out, total = held(), [], 0
+        for h in want:
+            if not isinstance(h, bytes) or len(h) != 32 or h.hex() not in have:
+                return None
+            total += have[h.hex()][2]
+            if total > BATCH_BYTES and len(want) > 1:    # one big file alone is fine (a layer is 4 MiB at most)
+                return None
+            out.append(read_file(have[h.hex()]))
+        return zlib.compress(b"".join(out), 9)
 
     def announce(self):
         idx = index()
-        newest = max((n for n, s in idx.values()), default="0" * 14)
+        newest = max((v[0] for v in idx.values()), default="0" * 14)
         try:
             self.dest.announce(app_data=umsgpack.packb([1, newest, digest(idx)]))
         except Exception as e:                    # rnsd restarting: the next one goes through
             log("announce failed (%s): trying again later" % type(e).__name__)
-        self.announce_at = time.time() + EVERY + random.uniform(0, 120)
+        self.announce_at = time.time() + EVERY + random.uniform(0, 600)
 
     # ------------------------------------------------------------ hearing others
 
@@ -118,15 +222,24 @@ class Carrier:
             return
         try:
             v, newest, their = umsgpack.unpackb(app_data)
-            if v != 1 or not RE_NUMBER.match(newest) or not isinstance(their, bytes):
+            if v != 1 or not RE_NUMBER.match(newest) or not isinstance(their, bytes) or len(their) != 8:
                 return
         except Exception:
             return
-        if their == digest(index()) or destination_hash in self.queue or len(self.queue) >= 16:
+        mine = index()
+        # A newcomer behind us: announce once soon, so it learns we are here (else it waits up to 6 h)
+        my_newest = max((x[0] for x in mine.values()), default="0" * 14)
+        if newest < my_newest and destination_hash not in self.nudged and time.time() >= self.nudge_at:
+            self.nudged.add(destination_hash)
+            self.nudge_at = time.time() + NUDGE_GAP
+            self.announce_at = min(self.announce_at, time.time() + random.uniform(10, 60))
+        if their == digest(mine) or their == self.synced.get(destination_hash):
+            return                                 # the same list, or nothing for us there last time
+        if any(q[0] == destination_hash for q in self.queue) or len(self.queue) >= 16:
             return
         if time.time() - self.last.get(destination_hash, 0) < COOLDOWN:
             return
-        self.queue.append(destination_hash)
+        self.queue.append((destination_hash, their))
         self.wake.set()
 
     def wait_for(self, check, timeout):
@@ -144,69 +257,142 @@ class Carrier:
         self.wait_for(lambda: r.get_status() in (RNS.RequestReceipt.READY, RNS.RequestReceipt.FAILED), timeout + 5)
         return r.get_response() if r.get_status() == RNS.RequestReceipt.READY else None
 
-    def sync(self, dh):
+    def tool(self, cmd, data):
+        """sparrows-layer <cmd> on these bytes: (return code, its last line)"""
+        tmp = os.path.join(STORE, ".incoming-%s" % os.urandom(6).hex())
+        try:
+            with open(tmp, "wb") as f:
+                f.write(data)
+            r = subprocess.run([LAYER_TOOL, cmd, tmp], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        out = r.stdout.strip().splitlines()
+        return r.returncode, out[-1] if out else ""
+
+    def sync(self, dh, their_digest):
+        """Returns True when the sync went through (whatever was found), False on a network failure"""
         now = time.time()
         self.last[dh] = now
         self.syncs = [t for t in self.syncs if now - t < 3600] + [now]
         if not RNS.Transport.has_path(dh):
             RNS.Transport.request_path(dh)
             if not self.wait_for(lambda: RNS.Transport.has_path(dh), 30):
-                return
+                return False
         ident = RNS.Identity.recall(dh)
         if not ident:
-            return
+            return False
         link = RNS.Link(RNS.Destination(ident, RNS.Destination.OUT, RNS.Destination.SINGLE, APP, ASPECT))
+        wire = 0
         try:
             if not self.wait_for(lambda: link.status == RNS.Link.ACTIVE, 30):
-                return
+                return False
             raw = self.request(link, "/index", None, 16384, 60)
             if raw is None:
-                return
+                return False
+            wire += len(raw)
             theirs = umsgpack.unpackb(raw)
-            mine = index()
-            got = 0
-            for entry in theirs[:64]:
-                if not (isinstance(entry, list) and len(entry) == 3):
+            mine, (fps, needed) = index(), trust()
+            want = {}
+            for entry in theirs[:64] if isinstance(theirs, list) else []:
+                if not (isinstance(entry, list) and len(entry) == 4):
                     continue
-                kind, number, size = entry
+                kind, number, size, signers = entry
                 if not (isinstance(kind, str) and RE_KIND.match(kind) and isinstance(number, str)
-                        and RE_NUMBER.match(number) and isinstance(size, int) and 0 < size <= MAX):
+                        and RE_NUMBER.match(number) and isinstance(size, int) and 0 < size <= MAX
+                        and isinstance(signers, list)):
                     continue
                 if kind in mine and number <= mine[kind][0]:
                     continue
                 if now - self.bad.get((dh, kind, number), 0) < BAD_HOLD:
                     continue
-                data = self.request(link, "/get", kind.encode(), MAX, 900)
-                if not isinstance(data, bytes) or len(data) > MAX:
+                # Signed by enough of our own signers? If not, we would refuse it: don't fetch a byte of it
+                if len({s.hex() for s in signers if isinstance(s, bytes)} & fps) < needed:
                     continue
-                if self.keep(data, kind, number):
-                    got += 1
-                else:
-                    self.bad[(dh, kind, number)] = time.time()
-            if got:
-                log("%d layer(s) taken from carrier %s" % (got, RNS.prettyhexrep(dh)))
-                self.announce_at = min(self.announce_at, time.time() + random.uniform(10, 60))
+                want[kind] = number
+            if want:
+                raw = self.request(link, "/lists", umsgpack.packb(sorted(want)), 256 * 1024, 300)
+                if raw is None:
+                    return False
+                wire += len(raw)
+                d = zlib.decompressobj()
+                lists = umsgpack.unpackb(d.decompress(raw, 1024 * 1024))
+                # Each list's signatures first: a forged list costs no more than itself
+                ok = {}
+                for item in lists if isinstance(lists, list) else []:
+                    if not (isinstance(item, list) and len(item) == 3 and item[0] in want
+                            and isinstance(item[1], bytes) and isinstance(item[2], bytes)):
+                        continue
+                    kind, man, sigs = item
+                    head = b"sparrows-layer 1 %d %d 0\n" % (len(man), len(sigs))
+                    rc, line = self.tool("signed", head + man + sigs)
+                    if rc == 0 and line == "%s %s" % (kind, want[kind]):
+                        ok[kind] = (man, sigs, files_of(man))
+                    else:
+                        self.bad[(dh, kind, want[kind])] = time.time()
+                        log("layer %s %s refused before fetching its files: %s" % (kind, want[kind], line or "?"))
+                # Only the files not held here yet, each once
+                have, got, need = held(), {}, {}
+                for kind, (man, sigs, files) in ok.items():
+                    for sha, size in files:
+                        if sha not in have:
+                            need[sha] = size
+                batch, total = [], 0
+                for sha, size in list(need.items()) + [(None, 0)]:
+                    if batch and (sha is None or len(batch) >= BATCH_FILES or total + size > BATCH_BYTES):
+                        raw = self.request(link, "/files", umsgpack.packb([bytes.fromhex(h) for h, n in batch]),
+                                           max(total, BATCH_BYTES) + 65536, 600)
+                        if raw is None:
+                            return False
+                        wire += len(raw)
+                        d = zlib.decompressobj()
+                        blob = d.decompress(raw, total + 1)
+                        if len(blob) != total:
+                            return False
+                        off = 0
+                        for h, n in batch:
+                            if hashlib.sha256(blob[off:off + n]).hexdigest() == h:
+                                got[h] = blob[off:off + n]
+                            off += n
+                        batch, total = [], 0
+                    if sha is not None:
+                        batch.append((sha, size))
+                        total += size
+                # The files already here, read now: storing a layer replaces its file, and with it the
+                # places held() found (seen 2026-12-08 on the laptop: 9 layers of 10 refused)
+                fetched = len(got)
+                for kind, (man, sigs, files) in ok.items():
+                    for sha, size in files:
+                        if sha not in got:
+                            try:
+                                data = read_file(have[sha])
+                            except (KeyError, OSError):
+                                return False
+                            if hashlib.sha256(data).hexdigest() != sha:
+                                return False
+                            got[sha] = data
+                # Each layer back together, then the whole check as a unit makes it
+                taken = 0
+                for kind, (man, sigs, files) in ok.items():
+                    payload = b"".join(got[sha] for sha, size in files)
+                    head = b"sparrows-layer 1 %d %d %d\n" % (len(man), len(sigs), len(payload))
+                    rc, line = self.tool("store", head + man + sigs + payload)
+                    if rc in (0, 3):                   # kept now, or a newer one already here
+                        taken += rc == 0
+                    else:
+                        self.bad[(dh, kind, want[kind])] = time.time()
+                        log("layer %s %s refused: %s" % (kind, want[kind], line or "?"))
+                if taken:
+                    uniq = {sha for k, (m, s, f) in ok.items() for sha, n in f}
+                    log("%d layer(s) taken from carrier %s: %d file(s) fetched, %d already here, %d bytes received"
+                        % (taken, RNS.prettyhexrep(dh), fetched, len(uniq) - fetched, wire))
+                    self.announce_at = min(self.announce_at, time.time() + random.uniform(10, 60))
+            self.synced[dh] = their_digest
+            return True
         finally:
             link.teardown()
-
-    def keep(self, data, kind, number):
-        """sparrows-layer store checks it as a unit would, and keeps it if it is newer"""
-        tmp = os.path.join(STORE, ".incoming-%s" % os.urandom(6).hex())
-        try:
-            with open(tmp, "wb") as f:
-                f.write(data)
-            r = subprocess.run([LAYER_TOOL, "store", tmp], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        finally:
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-        if r.returncode == 0:
-            return True
-        if r.returncode == 3:                      # kept already (newer one here meanwhile): not bad
-            return True
-        log("layer %s %s refused: %s" % (kind, number, r.stdout.strip().splitlines()[-1] if r.stdout.strip() else "?"))
-        return False
 
     def run(self):
         log("carrier %s: %d layer(s) kept" % (RNS.prettyhexrep(self.dest.hash), len(index())))
@@ -223,9 +409,9 @@ class Carrier:
             if time.time() >= self.announce_at:
                 self.announce()
             while self.queue and len([t for t in self.syncs if time.time() - t < 3600]) < PER_HOUR:
-                dh = self.queue.pop(0)
+                dh, their = self.queue.pop(0)
                 try:
-                    self.sync(dh)
+                    self.sync(dh, their)
                 except Exception as e:
                     log("sync with %s failed (%s)" % (RNS.prettyhexrep(dh), type(e).__name__))
             self.wake.wait(20)

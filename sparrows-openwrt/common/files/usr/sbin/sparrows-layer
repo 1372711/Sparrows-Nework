@@ -13,6 +13,8 @@
 #   sparrows-layer rollback         put back what the last layer replaced, and reboot
 #   sparrows-layer store [file|-]   (nest, tree) check a layer of any kind and keep it to pass on:
 #                                   /etc/sparrows/layers, served over Reticulum and, on a nest, over HTTP
+#   sparrows-layer signed [file|-]  (carrier) a layer's signed list alone: are its signatures enough?
+#                                   Checked before any of its files is fetched over the air
 #   sparrows-layer allowed          (build laptop) reads paths, prints those a layer may carry
 #   sparrows-layer boot             (at boot, /etc/init.d/sparrows-layer) the check after an install
 #
@@ -191,7 +193,8 @@ read_manifest() {
 	[ "$END" = 1 ] && [ -n "$NUMBER" ] && [ -n "$KIND" ] && [ -n "$BASE" ] && [ -n "$VERSION" ] && [ -n "$COUNT" ] || \
 		{ echo "the list is not complete"; return 1; }
 	[ "$N" = "$COUNT" ] && [ "$N" -ge 1 ] && [ "$N" -le 300 ] || { echo "the list says $COUNT files, holds $N"; return 1; }
-	[ "$TOTAL" = "$(wc -c < "$W/payload" | tr -d ' ')" ] || { echo "the files don't add up to the payload"; return 1; }
+	[ "${LIST_ONLY:-0}" = 1 ] || [ "$TOTAL" = "$(wc -c < "$W/payload" | tr -d ' ')" ] || \
+		{ echo "the files don't add up to the payload"; return 1; }
 	return 0
 }
 
@@ -240,7 +243,7 @@ find_layer() {
 		case "$A" in *[!0-9a-fA-F:.]*) continue ;; esac
 		case "$A" in *:*) U="http://[$A]" ;; *) U="http://$A" ;; esac
 		uclient-fetch -q -T 20 -O - "$U/layers/index.txt" 2>/dev/null | head -c 65536 > "$W/index" || continue
-		L=$(awk -v k="$K" '$1 == k && NF == 4 { print $2, $3, $4 }' "$W/index" | sort | tail -n 1)
+		L=$(awk -v k="$K" '$1 == k && (NF == 4 || NF == 5) { print $2, $3, $4 }' "$W/index" | sort | tail -n 1)
 		set -- $L
 		[ "$#" = 3 ] && number_ok "$1" && digits "$2" 8 && [ "$3" = "$K.layer" ] || continue
 		if [ -z "$BESTN" ] || newer "$1" "$BESTN"; then BEST="$U/layers/$3" BESTN=$1; fi
@@ -469,19 +472,30 @@ cmd_store() {
 	N=$(ls "$STORE"/*.layer 2>/dev/null | wc -l | tr -d ' ')
 	[ -n "$OLD" ] || [ "$N" -lt 64 ] || die "REFUSED: the store already holds 64 kinds of units"
 	cp "$W/in.layer" "$STORE/.$KIND.new" && mv -f "$STORE/.$KIND.new" "$STORE/$KIND.layer" || die "could not keep it"
-	# The index: kind, number, size, file. Read by the stations (HTTP) and the carrier (Reticulum)
-	for X in "$STORE"/*.layer; do
-		[ -f "$X" ] || continue
-		H=$(head -c 64 "$X" | head -n 1)
-		K=$(tail -c +$(( ${#H} + 1 + 1 )) "$X" | head -c 4096 | sed -n 's/^kind //p' | head -n 1)
-		N=$(tail -c +$(( ${#H} + 1 + 1 )) "$X" | head -c 4096 | sed -n 's/^number //p' | head -n 1)
-		[ "$X" = "$STORE/$K.layer" ] && printf '%s %s %s %s\n' "$K" "$N" "$(wc -c < "$X" | tr -d ' ')" "$K.layer"
-	done > "$STORE/.index.new"
+	# The index: kind, number, size, file, and the signers whose signatures passed (fingerprints, with
+	# commas). Read by the stations (HTTP) and the carrier (Reticulum): a carrier that doesn't trust these
+	# signers never fetches the layer, so another village's layers cost it no airtime
+	{
+		[ ! -f "$STORE/index.txt" ] || awk -v k="$KIND" -v d="$STORE" '$1 != k && (NF == 4 || NF == 5) && $4 == $1 ".layer" {
+			f = d "/" $4; if ((getline x < f) > 0) { close(f); print } }' "$STORE/index.txt"
+		set -- $SIGNED_BY
+		printf '%s %s %s %s %s\n' "$KIND" "$NUMBER" "$(wc -c < "$STORE/$KIND.layer" | tr -d ' ')" "$KIND.layer" "$(echo "$@" | tr ' ' ',')"
+	} | sort > "$STORE/.index.new"
 	mv -f "$STORE/.index.new" "$STORE/index.txt"
 	if id rns >/dev/null 2>&1 && [ "$(id -u)" = 0 ]; then chown -R rns:rns "$STORE" 2>/dev/null; fi
 	chmod 755 "$STORE"; chmod 644 "$STORE"/*.layer "$STORE/index.txt"
 	log "kept to pass on: layer $NUMBER for $KIND, signed by:$SIGNED_BY"
 	say "kept: $KIND $NUMBER"
+}
+
+# A layer's signed list alone (its header says 0 bytes of files): the carrier asks this before it
+# fetches the files over the air, so a forged list costs no more than itself
+cmd_signed() {
+	workdir
+	get_input "${1:--}" "$W"
+	LIST_ONLY=1
+	{ split_bundle "$W/in.layer" "$W" && check_sigs "$W" && read_manifest "$W"; } > "$W/why" || die "REFUSED: $(cat "$W/why")"
+	say "$KIND $NUMBER"
 }
 
 cmd_allowed() {
@@ -498,7 +512,8 @@ case "${1:-}" in
 	install)  cmd_install "${2:-}" ;;
 	rollback) cmd_rollback ;;
 	store)    cmd_store "${2:-}" ;;
+	signed)   cmd_signed "${2:-}" ;;
 	boot)     cmd_boot ;;
 	allowed)  cmd_allowed ;;
-	*)        sed -n '2,23s/^# \{0,1\}//p' "$0"; exit 1 ;;
+	*)        sed -n '2,19s/^# \{0,1\}//p' "$0"; exit 1 ;;
 esac
