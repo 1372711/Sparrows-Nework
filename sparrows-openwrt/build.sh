@@ -201,8 +201,10 @@ signer_keys() {
 	done
 }
 signers_needed() {
-	local N
-	N=$(tr -dc '0-9' < "$HERE/keys/signers/needed" 2>/dev/null || true)
+	local N=''
+	# Read only when it is there: a missing file printed "No such file or directory" (seen 2026-12-09),
+	# since bash opens it before 2>/dev/null applies
+	[ ! -f "$HERE/keys/signers/needed" ] || N=$(tr -dc '0-9' < "$HERE/keys/signers/needed")
 	[[ "$N" =~ ^[1-9]$ ]] || N=1
 	echo "$N"
 }
