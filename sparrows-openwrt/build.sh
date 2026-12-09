@@ -40,10 +40,14 @@
 #        ./build.sh layer drop <nest|tree>    -> hand the newest layers to a unit that passes them on
 #        ./build.sh layer cosign <folder>     -> a second signer: rebuild, compare, sign too
 #        ./build.sh layer show [folder]       -> what the layers of a folder are, and who signed them
+#        ./build.sh clean        -> remove what no build will use again (also done after each build)
+#        ./build.sh clean show   -> only list it, and the room it takes
+#        CLEAN=0 ./build.sh all  -> build, and remove nothing
 # Versions: each build is stamped with the build tree's git version (git describe: the last tag, the
 # commits since, the commit; "-dirty" when files are changed and not committed). The images go to
-# build/images/<version>/, with a SHA256SUMS file; build/images/latest points to the newest. Older
-# versions stay, to go back to. On a unit, /etc/sparrows/version and the login text say which
+# build/images/<version>/, with a SHA256SUMS file; build/images/latest points to the newest. For each
+# device, its image before the newest stays too, to go back to, and every image of a release (a git
+# tag); older ones are removed (clean_outdated). On a unit, /etc/sparrows/version and the login text say which
 # version it runs, and on the admin laptop  git log <that version>..  shows what changed since.
 #
 # Two checks, each can be skipped when needed:
@@ -53,9 +57,16 @@
 #   CHECK_RULES=0 ./build.sh   -> don't check the image's package list against the hard rules
 # One check is never skipped: an SD-card image must end before the locked /home (HOME_START_MB).
 #
+# Every byte counts: nothing is downloaded or built twice (since 2026-12-09).
 # Downloads are kept and checked by their sha256, so each is fetched once: build/dl (OpenWrt's Image
-# Builders and their signed checksums), build/firmware, build/wheels. Nothing there is deleted; remove a
-# file by hand to fetch it again. An Image Builder that stops working is unpacked again from build/dl.
+# Builders and their signed checksums, and in build/dl/packages-<release> OpenWrt's packages, shared by
+# the Image Builders of a release), build/firmware, build/wheels. An Image Builder that stops working
+# is unpacked again from build/dl. Only what no build uses any more is removed: an older OpenWrt
+# release's, a wheel or a firmware file no line asks for (clean_outdated).
+# An image is built only when something that goes into it changed: a package version, a file, the
+# device, the release. Otherwise the image made before is used again (linked into the new version's
+# folder, not copied). Squashfs images only: the ext4 ones were thrown away anyway (ib_prepare).
+# What a build leaves in the Image Builder (the unit's files, with its radio keys) is removed after it.
 #
 # The menu lists the devices already in profiles.txt with what their interfaces do (several can be
 # picked at once), can change the release, can turn the web interface on or off, and can add a new
@@ -503,7 +514,7 @@ get_ib() (
 	D="$BUILD/dl"
 	mkdir -p "$D" && cd "$BUILD" || exit 1
 	[ "$FRESH" = 0 ] || rm -rf "$IB"
-	[ -d "$IB" ] && exit 0
+	if [ -d "$IB" ]; then ib_prepare "$IB"; exit; fi
 	# OpenWrt's checksums for this release and target, with their signature: fetched once, checked every time
 	if [ ! -s "$D/$IB.sha256sums" ]; then
 		wget -q -O "$D/$IB.sha256sums.part" "$URL/sha256sums" && mv "$D/$IB.sha256sums.part" "$D/$IB.sha256sums" || \
@@ -522,7 +533,33 @@ get_ib() (
 	echo "Unpacking the Image Builder for $TARGET ($VER)..." >&2
 	rm -rf "$IB.part" && mkdir "$IB.part"
 	tar -C "$IB.part" --zstd -xf "$D/$IB.tar.zst" && mv "$IB.part/$IB" "$IB" && rmdir "$IB.part" || exit 1
+	ib_prepare "$IB"
 )
+
+# What build.sh changes in an Image Builder, each time it is used (an Image Builder unpacked by an older
+# build.sh gets it too). Added 2026-12-09, after a build log showed both:
+# - squashfs images only. A Pi's Image Builder also made ext4 images, which the build threw away (going back
+#   to the image's defaults needs squashfs): for a Pi 4 nest, 2 GB written and compressed for nothing
+# - OpenWrt's packages kept beside it, in build/dl/packages-<release>, not inside it: an Image Builder
+#   unpacked again never downloads them again, and the Image Builders of one release share them. apk names
+#   each kept package by its name, version and hash (${name}-${version}.${hash:8}.apk), so two devices'
+#   different builds of one package never take each other's place
+ib_prepare() {
+	local IBD=$1 C="$BUILD/dl/packages-$VER"
+	if grep -q '^CONFIG_TARGET_ROOTFS_SQUASHFS=y' "$IBD/.config" 2>/dev/null && grep -q '^CONFIG_TARGET_ROOTFS_EXT4FS=y' "$IBD/.config"; then
+		sed -i 's/^CONFIG_TARGET_ROOTFS_EXT4FS=y$/# CONFIG_TARGET_ROOTFS_EXT4FS is not set/' "$IBD/.config"
+	fi
+	mkdir -p "$C"
+	if [ ! -L "$IBD/dl" ]; then
+		# What the Image Builder already kept moves to the shared place (what is there already stays)
+		if [ -d "$IBD/dl" ]; then
+			find "$IBD/dl" -mindepth 1 -maxdepth 1 -exec mv -n -t "$C" {} + 2>/dev/null || true
+			rm -rf "$IBD/dl"
+		fi
+		# A relative link: the build folder can be moved or renamed
+		ln -s "../dl/packages-$VER" "$IBD/dl"
+	fi
+}
 
 # A device left out of this build: said now, and again in the summary at the end
 skip() { echo "$*" >&2; echo "$*" >> "$BUILD/.skipped"; exit 0; }
@@ -667,10 +704,118 @@ sparrows_files() {
 	if [ -f "$F/usr/share/sparrows/nomadnet/pages/guestbook.mu" ]; then chmod 755 "$F/usr/share/sparrows/nomadnet/pages/guestbook.mu"; fi
 }
 
+# ---------------------------------------------------------------- made once (added 2026-12-09)
+# An image is built only when something that goes into it changed. Each version folder keeps, in a
+# hidden file .inputs, a line per image: the sha256 of its inputs, the sha256 of the image, its name.
+
+# How build.sh makes an image beyond what goes in it (make's options, what ib_prepare changes). Part of
+# every image's inputs: change it when that changes, so no earlier image is taken for one made the new way
+RECIPE='2026-12-09'
+
+# One sha256 for a folder: each path, its kind and mode, each file's content, each link's target. The
+# lines that change at every build (its number and version, in /etc/sparrows/version and layer) are left
+# out: the image is the same without them
+tree_sum() {
+	python3 -I -c '
+import hashlib, os, stat, sys
+root = sys.argv[1]
+drop = {"etc/sparrows/version": (b"SPARROWS_VERSION=", b"BUILT=", b"LAYER="),
+        "etc/sparrows/layer": (b"LAYER_NUMBER=", b"LAYER_VERSION=")}
+out = hashlib.sha256()
+for d, dirs, files in os.walk(root):
+    dirs.sort()
+    for name in sorted(dirs + files):
+        p = os.path.join(d, name)
+        rel = os.path.relpath(p, root)
+        st = os.lstat(p)
+        mode = stat.S_IMODE(st.st_mode)
+        if stat.S_ISLNK(st.st_mode):
+            line = "l %s %s" % (rel, os.readlink(p))
+        elif stat.S_ISDIR(st.st_mode):
+            line = "d %s %o" % (rel, mode)
+        else:
+            with open(p, "rb") as f:
+                data = f.read()
+            if rel in drop:
+                data = b"".join(x for x in data.splitlines(True) if not x.startswith(drop[rel]))
+            line = "f %s %o %s" % (rel, mode, hashlib.sha256(data).hexdigest())
+        out.update(line.encode("utf-8", "surrogateescape") + b"\n")
+print(out.hexdigest())
+' "$1"
+}
+
+# What an image is made from, as one sha256: the recipe, the release, the device, the image's name, the
+# root partition's size, the Image Builder (its sha256), every package with its version (MANIFEST, from
+# make manifest), and the files of FILES ($1). A newer package (a security fix) is a new input: rebuilt
+image_inputs() {
+	local IBN IBSUM
+	IBN=$(ib_name "$TARGET")
+	IBSUM=$(awk -v f="$IBN.tar.zst" '$2 == f || $2 == "*" f { print $1 }' "$BUILD/dl/$IBN.sha256sums" 2>/dev/null || true)
+	[ -n "$IBSUM" ] || return 1
+	{
+		printf 'recipe %s\nopenwrt %s\ntarget %s\nprofile %s\nname %s\nrootfs %s\nimagebuilder %s\n' \
+			"$RECIPE" "$VER" "$TARGET" "$IB_PROFILE" "$NAME" "$ROOTFS_MB" "$IBSUM"
+		printf '%s\n' "$MANIFEST" | LC_ALL=C sort
+		tree_sum "$1"
+	} | sha256sum | cut -c1-64
+}
+
+# The images already made from these inputs ($1): the folder of build/images that holds them, a tab,
+# their names. This version's folder first, else the newest; each file must still match its sha256.
+# Nothing when there is none
+find_made() {
+	local D L T BT=-1 BEST=''
+	for D in "$OUT"/*/; do
+		D=${D%/}
+		{ [ ! -L "$D" ] && [ "${D##*/}" != latest ] && [ -f "$D/.inputs" ]; } || continue
+		L=$(awk -v fp="$1" '$1 == fp && NF == 3 { print $2 "  " $3 }' "$D/.inputs")
+		[ -n "$L" ] || continue
+		( cd "$D" && printf '%s\n' "$L" | sha256sum -c --status - ) 2>/dev/null || continue
+		if [ "$D" = "$OUT/$VERSION" ]; then BEST=$D; break; fi
+		T=$(stat -c %Y "$D/.inputs")
+		if [ "$T" -gt "$BT" ]; then BT=$T BEST=$D; fi
+	done
+	[ -n "$BEST" ] || return 0
+	printf '%s\t%s\n' "$BEST" "$(awk -v fp="$1" '$1 == fp && NF == 3 { printf "%s ", $3 }' "$BEST/.inputs")"
+}
+
+# The inputs of images now in folder $1: $2 = their inputs' sha256, then their names. Lines for these
+# names, or for files no longer there, are replaced or dropped
+inputs_record() {
+	local V=$1 FP=$2 A B C N
+	shift 2
+	{
+		if [ -f "$V/.inputs" ]; then
+			awk -v names="$*" 'BEGIN { n = split(names, a, " "); for (i = 1; i <= n; i++) skip[a[i]] = 1 }
+				NF == 3 && !($3 in skip)' "$V/.inputs" | while read -r A B C; do
+				if [ -e "$V/$C" ]; then echo "$A $B $C"; fi
+			done
+		fi
+		for N in "$@"; do echo "$FP $(sha256sum < "$V/$N" | cut -c1-64) $N"; done
+	} > "$V/.inputs.part"
+	mv "$V/.inputs.part" "$V/.inputs"
+}
+
+# What one image's build leaves behind, removed when it ends (built, used again, skipped or stopped):
+# its staging folder (FILES) and, in the Image Builder, the unit's root filesystem, the filesystem
+# images, the raw card images and the output folder. Each held the image's radio keys, and the next
+# build makes them again from nothing anyway. The Image Builder itself and the kept packages stay
+build_leftovers() {
+	local IBD
+	[ -z "${F:-}" ] || rm -rf "$F"
+	[ -n "${TARGET:-}" ] || return 0
+	IBD="$BUILD/$(ib_name "$TARGET")"
+	[ -d "$IBD" ] || return 0
+	rm -rf "${IBD:?}/bin" "$IBD"/build_dir/target-*/root-* "$IBD"/build_dir/target-*/root.orig-* \
+		"$IBD"/build_dir/target-*/linux-*/root.* "$IBD"/build_dir/target-*/linux-*/tmp \
+		"$IBD"/build_dir/target-*/linux-*/target-dir-*
+}
+
 # Build one image. Runs in a subshell: "exit 0" skips this device, any error stops the build.
 build_one() (
 	line_setup "$@"
 	F="$BUILD/files-$NAMEROLE-$PROFILE"
+	trap build_leftovers EXIT
 	sparrows_files "$F"
 	# Firmware the device needs and OpenWrt doesn't ship: fetched once, checked file by file
 	if [ -n "$FW_FILES" ]; then
@@ -774,10 +919,12 @@ build_one() (
 	# sparrows-feeder never picks up sparrows-feeder-ui, and no image of an earlier run passes for this one
 	STEM="$NAME-${TARGET/\//-}-$IB_PROFILE"
 	rm -f bin/targets/"$TARGET"/*-"$STEM"-*
-	# The hard rules, checked by the machine: the Image Builder lists every package the image would
-	# hold, dependencies included, before building it. Seen 2026-11-20: luci-light brought a firewall back
-	if [ "$CHECK_RULES" = 1 ]; then
-		if ! MANIFEST=$(make manifest PROFILE="$IB_PROFILE" PACKAGES="$PACKAGES" STRIP_ABI=1 2>"$BUILD/.manifest.err"); then
+	# Every package the image would hold, dependencies included, with its version: the Image Builder
+	# lists them before building. For the hard rules below, and for this image's inputs
+	MANIFEST=''
+	if ! MANIFEST=$(make manifest PROFILE="$IB_PROFILE" PACKAGES="$PACKAGES" STRIP_ABI=1 2>"$BUILD/.manifest.err"); then
+		MANIFEST=''
+		if [ "$CHECK_RULES" = 1 ]; then
 			cat "$BUILD/.manifest.err" >&2
 			# Seen 2026-11-22: the laptop was on the Sparrows Wi-Fi, which has no Internet
 			if grep -q 'wget: exited with error' "$BUILD/.manifest.err"; then
@@ -785,6 +932,9 @@ build_one() (
 			fi
 			die "$ROLE $PROFILE: the Image Builder can't put these packages together (make manifest)"
 		fi
+	fi
+	# The hard rules, checked by the machine. Seen 2026-11-20: luci-light brought a firewall back
+	if [ "$CHECK_RULES" = 1 ]; then
 		NO="$FORBIDDEN"; [ "$WITH_UI" = 1 ] || NO="$NO $FORBIDDEN_NO_UI"
 		# A nest is the one unit that sends RAs and answers DNS (no DHCP), and serves the page.
 		# Still no firewall, no PPP, no DHCPv6 server
@@ -798,20 +948,37 @@ build_one() (
 	# ask for more with ROOTFS_MB, up to the locked /home (HOME_START_MB)
 	SIZE=()
 	[ -z "$ROOTFS_MB" ] || SIZE=(ROOTFS_PARTSIZE="$ROOTFS_MB")
-	if ! make image PROFILE="$IB_PROFILE" PACKAGES="$PACKAGES" FILES="$F" EXTRA_IMAGE_NAME="$NAME" "${SIZE[@]}"; then
-		# With the web interface, too big for the flash is the usual reason: skip it, build the others
-		[ "$WITH_UI" = 0 ] || skip "$ROLE $PROFILE: no image with the web interface (too big?): build it without, or set ui to - in profiles.txt"
-		die "$ROLE $PROFILE: make image failed (its messages are above)"
-	fi
-	# .bin for most routers, .img.gz for SD-card devices such as the Raspberry Pi. squashfs only: a Pi
-	# build also makes ext4 images, but going back to the image's defaults (firstboot) needs squashfs.
-	# No initramfs image either: it runs from RAM only, nothing to flash
-	shopt -s nullglob
+	V="$OUT/$VERSION"
+	# Made already? The same inputs (packages and their versions, files, device, release) make the same
+	# image: then the one made before is used again, and nothing is built (added 2026-12-09)
+	FP='' MADE='' SRC=''
+	if [ -n "$MANIFEST" ]; then FP=$(image_inputs "$F") || FP=''; fi
+	[ -z "$FP" ] || MADE=$(find_made "$FP")
 	IMGS=()
-	for I in bin/targets/"$TARGET"/*-"$STEM"-*{.bin,.img.gz}; do
-		case "$I" in *-ext4-*|*-initramfs-*) ;; *) IMGS+=("$I") ;; esac
-	done
-	[ "${#IMGS[@]}" -gt 0 ] || die "$ROLE $PROFILE: make image gave no .bin or .img.gz"
+	if [ -n "$MADE" ]; then
+		SRC=${MADE%%$'\t'*}
+		for I in ${MADE#*$'\t'}; do IMGS+=("$SRC/$I"); done
+		if [ "$SRC" = "$V" ]; then
+			echo "$ROLE $PROFILE: nothing changed since this version's image was made: kept, not rebuilt"
+		else
+			echo "$ROLE $PROFILE: nothing changed since the image of ${SRC##*/}: used again, not rebuilt"
+		fi
+	else
+		if ! make image PROFILE="$IB_PROFILE" PACKAGES="$PACKAGES" FILES="$F" EXTRA_IMAGE_NAME="$NAME" "${SIZE[@]}"; then
+			# With the web interface, too big for the flash is the usual reason: skip it, build the others
+			[ "$WITH_UI" = 0 ] || skip "$ROLE $PROFILE: no image with the web interface (too big?): build it without, or set ui to - in profiles.txt"
+			die "$ROLE $PROFILE: make image failed (its messages are above)"
+		fi
+		# .bin for most routers, .img.gz for SD-card devices such as the Raspberry Pi. squashfs only
+		# (ib_prepare): going back to the image's defaults (firstboot) needs it. An Image Builder that
+		# makes ext4 or initramfs images anyway: they are left out (initramfs runs from RAM only)
+		shopt -s nullglob
+		for I in bin/targets/"$TARGET"/*-"$STEM"-*{.bin,.img.gz}; do
+			case "$I" in *-ext4-*|*-initramfs-*) ;; *) IMGS+=("$I") ;; esac
+		done
+		shopt -u nullglob
+		[ "${#IMGS[@]}" -gt 0 ] || die "$ROLE $PROFILE: make image gave no .bin or .img.gz"
+	fi
 	# Never past the locked /home: an update writes the whole image, and must stop before HOME_START_MB.
 	# Checked on every image of a device that has one, whatever its role (a unit may change role)
 	if [ -n "$HOME_START_MB" ]; then
@@ -821,14 +988,251 @@ build_one() (
 			[ "$E" -le "$HOME_START_MB" ] || die "$ROLE $PROFILE: ${I##*/} ends at $E MiB, past the start of the locked /home ($HOME_START_MB MiB, devices/$PROFILE/device.conf). An update with it would overwrite /home: make ROOTFS_MB smaller"
 		done
 	fi
-	# They replace this device's earlier images (any release, with or without -ui). Other devices' stay
-	# Into this version's folder. A rebuild of the same version replaces this device's images there
-	V="$OUT/$VERSION"
-	mkdir -p "$V"
-	rm -f "$V"/*-"sparrows-$NAMEROLE"{,-ui}"${DEV:+-$PROFILE}-${TARGET/\//-}-$IB_PROFILE"-*
-	cp "${IMGS[@]}" "$V/"
+	# Into this version's folder, where they replace this device's earlier images (any release, with or
+	# without -ui). Other devices' stay. An image used again is linked there, not copied: one file on
+	# the disk for both folders (a copy where links can't be made)
+	if [ "$SRC" != "$V" ]; then
+		mkdir -p "$V"
+		rm -f "$V"/*-"sparrows-$NAMEROLE"{,-ui}"${DEV:+-$PROFILE}-${TARGET/\//-}-$IB_PROFILE"-*
+		for I in "${IMGS[@]}"; do
+			if [ -n "$SRC" ]; then
+				ln "$I" "$V/" 2>/dev/null || cp -p "$I" "$V/"
+			else
+				mv "$I" "$V/"
+			fi
+		done
+	fi
+	[ -z "$FP" ] || inputs_record "$V" "$FP" "${IMGS[@]##*/}"
 	printf '%s\n' "${IMGS[@]##*/}" >> "$BUILD/.built"
+	[ -z "$SRC" ] || printf '%s\n' "${IMGS[@]##*/}" >> "$BUILD/.reused"
 )
+
+# ---------------------------------------------------------------- outdated data (added 2026-12-09)
+
+# What no build will use again, removed at the end of each build and by  ./build.sh clean  (CLEAN=0
+# keeps it all; ./build.sh clean show  only lists it). Never what a build still uses, so nothing is
+# downloaded or built again because of it:
+# - build/images: for each device, its newest image and the one before it stay (to go back to), and
+#   every image of a release (a folder named as a git tag). An older image of a device goes; a folder
+#   left with no image goes too
+# - the Image Builders, downloads and kept packages of OpenWrt releases older than the one built now
+# - the kit of another version; Python wheels and firmware that nothing uses any more
+# - unfinished downloads and unpacks (*.part), and staging folders an older build.sh left (with keys)
+# - a layer that a newer one of the same kind replaced, once that newer one has enough signatures
+# Prints what it removes, and the room given back. $1 = show: lists only, removes nothing
+clean_outdated() {
+	local KEEPW='' KEEPF='' D P
+	if [ -f "$HERE/tree/role.conf" ]; then
+		# shellcheck source=/dev/null
+		KEEPW=$( WHEELS=''; . "$HERE/tree/role.conf"; printf '%s\n' "$WHEELS" | awk 'NF == 2 { n = split($2, a, "/"); print a[n] }' )
+	fi
+	for D in "$HERE"/devices/*/device.conf; do
+		[ -f "$D" ] || continue
+		P=${D%/device.conf}; P=${P##*/}
+		# shellcheck source=/dev/null
+		KEEPF="$KEEPF $( FW_FILES=''; . "$D"; printf '%s\n' "$FW_FILES" | awk -v p="$P" 'NF >= 2 { printf "%s/%s ", p, $2 }' )"
+	done
+	SPARROWS_TAGS=$(git -C "$HERE" tag --list 2>/dev/null || true) \
+	python3 -I - "${1:-}" "$OUT" "$BUILD" "$LAYERS" "$VER" "$VERSION" "$HERE" "$(signers_needed)" "$KEEPW" "$KEEPF" <<'PY'
+import os, re, shutil, stat, subprocess, sys
+show, out, build, layers, ver, version, here, needed, keepw, keepf = sys.argv[1:11]
+show = show == "show"
+tags = set(os.environ.get("SPARROWS_TAGS", "").split())
+keepw, keepf = set(keepw.split()), set(keepf.split())
+REL = r"(\d+\.\d+\.\d+(?:-rc\d+)?)"
+done, freed = [], 0
+
+def rel_key(r):
+    m = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:-rc(\d+))?$", r)
+    return (int(m[1]), int(m[2]), int(m[3]), int(m[4]) if m[4] else 10 ** 6) if m else None
+
+counted = set()
+
+def room(p):
+    # What removing p gives back: files with no other link left (a linked image stays elsewhere). With
+    # show, nothing is removed: a file already counted isn't counted again with its folder
+    st = os.lstat(p)
+    if not stat.S_ISDIR(st.st_mode):
+        return st.st_blocks * 512 if st.st_nlink == 1 and not stat.S_ISLNK(st.st_mode) else 0
+    n = 0
+    for d, dirs, files in os.walk(p):
+        for f in files:
+            q = os.path.join(d, f)
+            s = os.lstat(q)
+            if q not in counted and s.st_nlink == 1 and not stat.S_ISLNK(s.st_mode):
+                n += s.st_blocks * 512
+    return n
+
+def remove(p, why):
+    global freed
+    if not os.path.lexists(p):
+        return
+    freed += room(p)
+    counted.add(p)
+    done.append((p, why))
+    if show:
+        return
+    if os.path.isdir(p) and not os.path.islink(p):
+        shutil.rmtree(p)
+    else:
+        os.remove(p)
+
+def ls(d):
+    try:
+        return sorted(os.listdir(d))
+    except OSError:
+        return []
+
+cur = rel_key(ver)
+old = lambda r: cur is not None and rel_key(r) is not None and rel_key(r) < cur
+
+# OpenWrt releases older than the one built now; unfinished unpacks; staging folders
+for n in ls(build):
+    p = os.path.join(build, n)
+    m = re.match(r"^openwrt-imagebuilder-%s-" % REL, n)
+    if n.endswith(".part"):
+        remove(p, "unfinished")
+    elif m and old(m[1]):
+        remove(p, "OpenWrt %s, older than %s" % (m[1], ver))
+    elif re.match(r"^(files|layer-files)-", n):
+        remove(p, "left by an earlier build")
+for n in ls(os.path.join(build, "dl")):
+    p = os.path.join(build, "dl", n)
+    m = re.match(r"^(?:openwrt-imagebuilder-|overview-|packages-)%s(?:[-.]|$)" % REL, n)
+    if n.endswith(".part"):
+        remove(p, "unfinished")
+    elif m and old(m[1]):
+        remove(p, "OpenWrt %s, older than %s" % (m[1], ver))
+for n in ls(os.path.join(build, "kit")):
+    if n != "sparrows-kit-%s.tar.gz" % version:
+        remove(os.path.join(build, "kit", n), "the kit of another version")
+for n in ls(os.path.join(build, "wheels")):
+    if n not in keepw:
+        remove(os.path.join(build, "wheels", n), "no longer in tree/role.conf")
+for prof in ls(os.path.join(build, "firmware")):
+    pd = os.path.join(build, "firmware", prof)
+    for n in ls(pd):
+        if "%s/%s" % (prof, n) not in keepf:
+            remove(os.path.join(pd, n), "no longer in devices/%s/device.conf" % prof)
+    if not show and os.path.isdir(pd) and not ls(pd):
+        os.rmdir(pd)
+
+def sums_of(folder, name="SHA256SUMS"):
+    s = {}
+    try:
+        for line in open(os.path.join(folder, name)):
+            f = line.split()
+            if len(f) == 2:
+                s[f[1].lstrip("*")] = f[0]
+    except OSError:
+        pass
+    return s
+
+def drop_lines(folder, name, gone, col):
+    # Rewrites a list file without the lines of the files gone, keeping its date (it orders the folders)
+    p = os.path.join(folder, name)
+    if show or not os.path.isfile(p):
+        return
+    st = os.stat(p)
+    lines = [l for l in open(p) if not (len(l.split()) > col and l.split()[col].lstrip("*") in gone)]
+    with open(p, "w") as f:
+        f.writelines(lines)
+    os.utime(p, (st.st_atime, st.st_mtime))
+
+# Images: for each device, the newest two images that differ, every release image, and the newest folder
+IMG = re.compile(r"\.(bin|img\.gz)$")
+latest = os.path.join(out, "latest")
+newest = os.path.realpath(latest) if os.path.islink(latest) else None
+entries = []
+for n in ls(out):
+    p = os.path.join(out, n)
+    if n == "latest" or os.path.islink(p):
+        continue
+    if os.path.isdir(p):
+        names = [f for f in ls(p) if IMG.search(f) and os.path.isfile(os.path.join(p, f))]
+        sums, inputs = sums_of(p), {}
+        for line in open(os.path.join(p, ".inputs")) if os.path.isfile(os.path.join(p, ".inputs")) else []:
+            f = line.split()
+            if len(f) == 3:
+                inputs[f[2]] = f[1]
+        t = os.stat(os.path.join(p, "SHA256SUMS")).st_mtime if os.path.isfile(os.path.join(p, "SHA256SUMS")) \
+            else max([os.stat(os.path.join(p, f)).st_mtime for f in names] or [os.stat(p).st_mtime])
+        for f in names:
+            st = os.stat(os.path.join(p, f))
+            cid = sums.get(f) or inputs.get(f) or "%d:%d" % (st.st_dev, st.st_ino)
+            entries.append((1, t, n, p, f, cid))
+    elif IMG.search(n):
+        # An image from before the version folders (2026-11-21), at the top of build/images: older than
+        # any folder, whatever its date says
+        entries.append((0, os.stat(p).st_mtime, "", out, n, None))
+bykey = {}
+for e in entries:
+    bykey.setdefault(re.sub(r"^openwrt-%s-" % REL, "", e[4]), []).append(e)
+gone = {}
+for key, es in bykey.items():
+    es.sort(key=lambda e: e[:3], reverse=True)
+    kept_ids = []
+    for _, t, n, p, f, cid in es:   # newest first
+        cid = cid or os.path.join(p, f)
+        # The newest folder and the releases are kept whole; their images count among the two kept
+        held = os.path.realpath(p) == newest or (p != out and n in tags)
+        if held or (cid not in kept_ids and len(kept_ids) < 2):
+            if cid not in kept_ids:
+                kept_ids.append(cid)
+            continue
+        why = "replaced by a newer image of this device" if cid not in kept_ids else "the same image is in a newer folder"
+        remove(os.path.join(p, f), why)
+        gone.setdefault(p, set()).add(f)
+for p, fs in gone.items():
+    if p == out:
+        continue
+    drop_lines(p, "SHA256SUMS", fs, 1)
+    drop_lines(p, ".inputs", fs, 2)
+    left = [f for f in ls(p) if f not in fs and f not in ("SHA256SUMS", ".inputs", ".inputs.part")]
+    if not left:
+        remove(p, "no image left in it")
+
+# Layers: one replaced by a newer layer of its kind, once that one is signed by enough signers
+def signed(path):
+    try:
+        return subprocess.run([sys.executable, "-I", os.path.join(here, "signer", "sparrows-sign"), "verify",
+                               path, os.path.join(here, "keys", "signers"), needed],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    except OSError:
+        return False
+lnewest = os.path.realpath(os.path.join(layers, "latest")) if os.path.islink(os.path.join(layers, "latest")) else None
+folders = sorted((n for n in ls(layers) if re.match(r"^[0-9]{14}$", n) and not os.path.islink(os.path.join(layers, n))), reverse=True)
+kinds = {}
+for n in folders:
+    for f in ls(os.path.join(layers, n)):
+        if f.endswith(".layer"):
+            kinds.setdefault(f, []).append(n)
+lgone = {}
+for f, ns in kinds.items():
+    replaced = False
+    for n in ns:                      # newest first
+        p = os.path.join(layers, n, f)
+        if replaced and os.path.realpath(os.path.join(layers, n)) != lnewest:
+            remove(p, "replaced by a newer layer, signed")
+            lgone.setdefault(n, set()).add(f)
+        elif not replaced and signed(p):
+            replaced = True
+for n, fs in lgone.items():
+    d = os.path.join(layers, n)
+    drop_lines(d, "SHA256SUMS", fs, 1)
+    if not [f for f in ls(d) if f.endswith(".layer") and f not in fs]:
+        remove(d, "no layer left in it")
+
+if done:
+    print("\nOutdated, %s:" % ("would be removed (./build.sh clean removes it)" if show else "removed"))
+    for p, why in done:
+        r = os.path.relpath(p, here)
+        print("  %s  (%s)" % (p if r.startswith("..") else r, why))
+    print("  %s %.1f MB of disk" % ("That would give back" if show else "Given back:", freed / 1e6))
+elif show:
+    print("Nothing outdated.")
+PY
+}
 
 # ---------------------------------------------------------------- menu (terminal only)
 
@@ -1465,6 +1869,7 @@ layer_one() (
 	LAYER_ONLY=1
 	line_setup "$@"
 	F="$BUILD/layer-files-$NAMEROLE-$PROFILE"
+	trap 'rm -rf "$F" "$F.list"' EXIT              # only the signed layer stays
 	sparrows_files "$F"
 	( cd "$F" && find . -type f | sed 's|^\./||' | LC_ALL=C sort ) | sh "$HERE/common/files/usr/sbin/sparrows-layer" allowed > "$F.list"
 	sign_tool bundle "$F" "$F.list" "$STAMP" "$KIND" "$BASE_ID" "$VERSION" "$OUTD/$KIND.layer" "$HERE/secrets/signer.key" \
@@ -1491,7 +1896,8 @@ layer_build() {
 	( cd "$OUTD" && sha256sum -- *.layer > SHA256SUMS )
 	if [ -d "$LAYERS/latest" ] && [ ! -L "$LAYERS/latest" ]; then rm -rf "$LAYERS/latest"; fi
 	if [ "${SPARROWS_LATEST:-link}" = copy ] || ! ln -sfn "$STAMP" "$LAYERS/latest" 2>/dev/null; then
-		rm -rf "$LAYERS/latest" && cp -R "$OUTD" "$LAYERS/latest"
+		rm -rf "$LAYERS/latest"
+		cp -Rl "$OUTD" "$LAYERS/latest" 2>/dev/null || { rm -rf "$LAYERS/latest"; cp -R "$OUTD" "$LAYERS/latest"; }
 	fi
 	echo
 	echo "In build/layers/$STAMP (also build/layers/latest), signed by $FP."
@@ -1500,6 +1906,7 @@ layer_build() {
 	fi
 	echo "Then:  ./build.sh layer send <unit>   (one unit, over SSH: it installs, reboots and checks itself)"
 	echo "  or:  ./build.sh layer drop <nest or tree>   (kept there and passed on to the others)"
+	if [ "${CLEAN:-1}" != 0 ]; then clean_outdated || echo "Removing outdated data stopped halfway: the layers are made."; fi
 }
 
 # A unit's kind and layer, asked over SSH with the admin key: "kind base number"
@@ -2051,7 +2458,8 @@ MENU=0
 CHOSEN=''
 USAGE="Usage: ./build.sh [page|menu|all|uses] | ./build.sh <numbers and roles> | ./build.sh sd [image.img.gz]
   | ./build.sh find <words> | ./build.sh add <line> | ./build.sh home|unlock|approvers <unit address>
-  | ./build.sh layer [numbers and roles] | ./build.sh layer key|send|drop|cosign|show ..."
+  | ./build.sh layer [numbers and roles] | ./build.sh layer key|send|drop|cosign|show ...
+  | ./build.sh clean [show]"
 # No word, in a terminal: the builder page on a desktop, the menu elsewhere (SSH, a console)
 if [ -z "$ARG" ] && [ -t 0 ] && [ -t 1 ]; then
 	if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v python3 >/dev/null && [ -f "$HERE/builder/sparrows-builder.py" ]; then
@@ -2074,6 +2482,8 @@ case "$ARG" in
 	unlock) home_unlock "${2:-}"; exit 0 ;;
 	approvers) home_approvers "${2:-}"; exit 0 ;;
 	layer) shift; layer_cmd "$@"; exit 0 ;;
+	clean) [ -z "${2:-}" ] || [ "${2:-}" = show ] || die "Usage: ./build.sh clean [show]"
+	       clean_outdated "${2:-}"; exit 0 ;;
 	-*|*/*) die "$USAGE" ;;
 	*)     CHOSEN=$(pick_lines "$@") || die "$USAGE" ;;
 esac
@@ -2153,7 +2563,7 @@ done
 mkdir -p "$BUILD" "$OUT"
 case "$BUILD" in *[[:space:]]*) die "The build folder $BUILD has a space in its path, which the Image Builder can't handle. Set SPARROWS_BUILD=<a folder without spaces>" ;; esac
 [ "$BUILD" = "$HERE/build" ] || echo "This folder's path has a space: the Image Builder works in $BUILD (images still go to $OUT)."
-: > "$BUILD/.built"; : > "$BUILD/.skipped"
+: > "$BUILD/.built"; : > "$BUILD/.skipped"; : > "$BUILD/.reused"
 
 I=0 N=$(printf '%s\n' "$CHOSEN" | grep -c .)
 while IFS= read -r LINE; do
@@ -2175,13 +2585,18 @@ fi
 ( cd "$OUT/$VERSION" && shopt -s nullglob && IMGS=(*.bin *.img.gz) && sha256sum -- "${IMGS[@]}" > SHA256SUMS )
 # build/images/latest: a link to the newest version's folder, and latest.txt names it. Where a link
 # can't be followed (a Windows folder shared with the builder's container: SPARROWS_LATEST=copy), a copy
+# made of links to the same files where it can be, so it takes no room
 if [ -d "$OUT/latest" ] && [ ! -L "$OUT/latest" ]; then rm -rf "$OUT/latest"; fi
 if [ "${SPARROWS_LATEST:-link}" = copy ] || ! ln -sfn "$VERSION" "$OUT/latest" 2>/dev/null; then
-	rm -rf "$OUT/latest" && cp -R "$OUT/$VERSION" "$OUT/latest"
+	rm -rf "$OUT/latest"
+	cp -Rl "$OUT/$VERSION" "$OUT/latest" 2>/dev/null || { rm -rf "$OUT/latest"; cp -R "$OUT/$VERSION" "$OUT/latest"; }
 fi
 echo "$VERSION" > "$OUT/latest.txt"
-echo "Built now, version $VERSION, in $OUT/$VERSION (also $OUT/latest):"
+echo "Version $VERSION, in $OUT/$VERSION (also $OUT/latest):"
 ( cd "$OUT/$VERSION" && while read -r I; do sha256sum -- "$I"; done < "$BUILD/.built" )
+if [ -s "$BUILD/.reused" ]; then
+	echo "Of these, $(grep -c . "$BUILD/.reused") file(s) used again, not rebuilt: nothing that goes into them changed."
+fi
 
 if grep -q -e '-ui-' "$BUILD/.built"; then
 	echo
@@ -2194,6 +2609,11 @@ if grep -q '\.img\.gz$' "$BUILD/.built"; then
 	echo
 	echo "Pi images: a unit with a locked /home stays locked after an update until  ./build.sh unlock <unit>"
 	echo "(or sparrows-unlock on the unit). A card is written with  ./build.sh sd, which keeps /home."
+fi
+
+# What no build will use again (clean_outdated). The images are made already: a failure here loses none
+if [ "${CLEAN:-1}" != 0 ]; then
+	clean_outdated || echo "Removing outdated data stopped halfway: nothing built is lost. ./build.sh clean show  says what is left."
 fi
 
 if [ "$MENU" = 1 ] && grep -q '\.img\.gz$' "$BUILD/.built"; then
