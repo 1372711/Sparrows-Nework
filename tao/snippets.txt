@@ -48,6 +48,12 @@ UI=1 ./build.sh all           # with the web interface where profiles.txt says u
 CHECK_SIG=0 ./build.sh all    # skip the check of OpenWrt's signature (new OpenWrt key? add it to trust/)
 CHECK_RULES=0 ./build.sh all  # skip the check of each image's packages against the hard rules
 ls build/images/latest/       # the images of the newest version (one folder per version, with SHA256SUMS)
+./build.sh clean show         # what no build will use again (each build removes it at its end)
+### made-once
+./build.sh clean show         # what no build will use again, and the room it takes: nothing removed
+./build.sh clean              # remove it (each build also does it at its end)
+CLEAN=0 ./build.sh all        # build, and remove nothing
+ls -li build/images/*/        # an image used again: the same number (inode) in two folders, stored once
 ### web-ui-access
 # Step 1, once and again after each update: a root password for LuCI, set over SSH with your key
 ssh root@<unit address>            # e.g. root@fe80::e65f:1ff:fe47:9b58%wlan0
