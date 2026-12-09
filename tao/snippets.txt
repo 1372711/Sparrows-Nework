@@ -488,6 +488,18 @@ rm /etc/sparrows/radios.done && /usr/lib/sparrows/radios && wifi reload
 iw dev                            # as the uses say
 
 # Undo a hand change: firstboot && reboot (back to the image's defaults)
+### rnsd-stuck
+# rns status says "Shared instance RPC failed ... Connection refused" while rnsd runs: rnsd is a client
+# of another program, with no interface. Worked on nest-9b58 (2026-12-09). Units built since that day
+# shouldn't get there (rns-wait)
+/etc/init.d/sparrows-door stop 2>/dev/null       # on a unit with a locked /home
+/etc/init.d/sparrows-layerd stop
+/etc/init.d/rnsd restart
+sleep 15; rns status                              # "Shared Instance ... Up" and the Sparrows interface, Up
+/etc/init.d/sparrows-layerd start
+/etc/init.d/sparrows-door start 2>/dev/null      # asks the approvers again if /home is still locked
+grep '@rns' /proc/net/unix                        # @rns/default and @rns/default/rpc: rnsd is the shared instance
+logread -e rns-wait -e rnsd-run                   # who waited for rnsd at boot, and for how long
 ### base-verify
 uci get system.@system[0].hostname          # <role>-<last 4 hex of the MAC>
 cat /etc/sparrows/version                   # the build it came from
