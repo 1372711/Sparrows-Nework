@@ -1,0 +1,20 @@
+#!/bin/sh
+# rns-wait <name> <command...>: run a Reticulum program once the unit's rnsd is the shared instance.
+#
+# rnsd is the shared instance when Reticulum's control socket, @rns/default/rpc, is there: only the
+# shared instance opens it. A Reticulum program started before that finds no shared instance and
+# becomes it itself; rnsd, coming later, then finds its socket taken and becomes a mere client, with
+# none of its interfaces: the unit is off the village's Reticulum while every service looks up (seen
+# 2026-12-09 on nest-9b58: rns status refused, no unlock request reached the approvers, until rnsd was
+# restarted with the others stopped). Used by lxmd and nomadnet; the door and the carrier of light
+# updates wait the same way in their own code.
+NAME=${1:-?}
+shift
+N=0
+until grep -q ' @rns/default/rpc$' /proc/net/unix 2>/dev/null; do
+	[ "$N" != 0 ] || logger -t rns-wait "$NAME waits for the unit's rnsd"
+	N=$((N + 1))
+	sleep 3
+done
+[ "$N" = 0 ] || logger -t rns-wait "$NAME starts: rnsd is up"
+exec "$@"

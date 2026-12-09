@@ -483,6 +483,29 @@ class Door:
             self.done.wait(10)
 
 
+def rnsd_up():
+    """Is the unit's rnsd the shared instance? Only the shared instance opens Reticulum's control
+    socket, @rns/default/rpc, which /proc/net/unix lists. Looked at, never connected to"""
+    try:
+        with open("/proc/net/unix") as f:
+            return any(line.rstrip("\n").endswith(" @rns/default/rpc") for line in f)
+    except OSError:
+        return False
+
+
+def wait_rnsd():
+    """Waits until rnsd is the shared instance, before any Reticulum starts here. Started before it, a
+    Reticulum that requires the shared instance still takes its socket until the program ends, and rnsd
+    then becomes its client, with no interface (seen 2026-12-09 on nest-9b58: the door announced into
+    nothing, no request reached the approvers)"""
+    said = False
+    while not rnsd_up():
+        if not said and not os.environ.get("SPARROWS_DOOR_WAITING"):
+            log("waiting for the unit's rnsd")
+            said = True
+        time.sleep(3)
+
+
 def run():
     if home("locked").returncode != 0:
         return                                    # no /home here, or already open
@@ -494,6 +517,9 @@ def run():
     # own config folder (it runs as root, rnsd as rns), so it gives rnsd's RPC key, which Reticulum
     # derives from rnsd's transport identity (seen 2026-11-22: without it, "digest sent was rejected")
     os.makedirs(RNSDIR, mode=0o700, exist_ok=True)
+    if os.environ.get("SPARROWS_DOOR_WAITING"):
+        time.sleep(20)                            # after a failed start, in a new program that holds nothing
+    wait_rnsd()
     try:
         tid = RNS.Identity.from_file(TRANSPORT_ID) if os.path.isfile(TRANSPORT_ID) else None
         if not tid:
@@ -505,12 +531,14 @@ def run():
         os.umask(old)
         RNS.Reticulum(configdir=RNSDIR, require_shared_instance=True)
     except Exception as e:
-        # rnsd not up yet (it waits for its device at boot), or restarting. Reticulum starts once per
-        # process: after a failed start, every new try in the same process fails too (seen 2026-12-07:
-        # the nest's door waited forever). So wait, then start this program again, as a new process
+        # rnsd went away between the check and the start (a restart), or no transport identity yet.
+        # Reticulum starts once per process: after a failed start, every new try in the same process
+        # fails too (seen 2026-12-07: the nest's door waited forever). And a failed start keeps rnsd's
+        # socket: waiting here would hold it, and rnsd starting meanwhile would become its client, with
+        # no interface (seen 2026-12-09, see rns-wait). So this program starts again AT ONCE, as a new
+        # process, which lets go of the socket, and waits there (above)
         if not os.environ.get("SPARROWS_DOOR_WAITING"):
             log("waiting for the unit's rnsd (%s): trying again every 20 s" % type(e).__name__)
-        time.sleep(20)
         os.environ["SPARROWS_DOOR_WAITING"] = "1"
         os.execv(sys.executable, [sys.executable] + sys.argv)
     Door().run()

@@ -20,7 +20,8 @@ start_service() {
 	[ ! -f "$D/config" ] || sed -i 's/^\( *announce_interval *= *\).*/\130/' "$D/config"
 	procd_open_instance
 	procd_set_param env PYTHONPATH=/usr/lib/sparrows/python HOME="$D"
-	procd_set_param command /usr/bin/python3 -m LXMF.Utilities.lxmd --config "$D" --rnsconfig /etc/reticulum -p
+	# Through rns-wait: started before rnsd is up, it would take rnsd's place (seen 2026-12-09)
+	procd_set_param command /usr/lib/sparrows/rns-wait lxmd /usr/bin/python3 -m LXMF.Utilities.lxmd --config "$D" --rnsconfig /etc/reticulum -p
 	procd_set_param user rns
 	procd_set_param respawn 3600 10 0
 	procd_close_instance

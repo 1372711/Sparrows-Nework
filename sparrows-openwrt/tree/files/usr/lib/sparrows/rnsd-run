@@ -9,4 +9,13 @@ while [ -n "$DEV" ] && [ "$N" -lt 120 ]; do
 	sleep 1; N=$((N + 1))
 done
 [ "$N" -lt 120 ] || logger -t rnsd-run "no fe80:: address on $DEV after 120 s: rnsd starts anyway"
+# rnsd must be the shared instance. Its socket (@rns/default) taken by another Reticulum program would
+# make rnsd a client of it, with no interface of its own (seen 2026-12-09, see rns-wait): wait until it
+# is free. The unit's own programs wait for rnsd (rns-wait), so this only lasts a moment, if at all
+N=0
+while grep -q ' @rns/default$' /proc/net/unix 2>/dev/null && [ "$N" -lt 60 ]; do
+	[ "$N" != 0 ] || logger -t rnsd-run "another program holds Reticulum's shared socket: rnsd waits for it to let go"
+	sleep 1; N=$((N + 1))
+done
+[ "$N" -lt 60 ] || logger -t rnsd-run "Reticulum's shared socket still taken after 60 s: rnsd starts anyway, as a client. Stop the other Reticulum programs, then /etc/init.d/rnsd restart"
 exec /usr/bin/python3 -m RNS.Utilities.rnsd --config /etc/reticulum -s

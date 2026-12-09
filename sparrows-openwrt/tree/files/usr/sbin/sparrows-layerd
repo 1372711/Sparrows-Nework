@@ -418,16 +418,39 @@ class Carrier:
             self.wake.clear()
 
 
+def rnsd_up():
+    """Is the unit's rnsd the shared instance? Only the shared instance opens Reticulum's control
+    socket, @rns/default/rpc, which /proc/net/unix lists. Looked at, never connected to"""
+    try:
+        with open("/proc/net/unix") as f:
+            return any(line.rstrip("\n").endswith(" @rns/default/rpc") for line in f)
+    except OSError:
+        return False
+
+
 def main():
     os.makedirs(STORE, exist_ok=True)
+    # After a failed start: wait here, in a new program that holds nothing (see below)
+    if os.environ.get("SPARROWS_CARRIER_WAITING"):
+        time.sleep(20)
+    # No Reticulum here before rnsd is the shared instance. Started before it, a Reticulum that requires
+    # the shared instance still takes its socket until the program ends; this carrier, trying again
+    # every 20 s, then held it nearly all the time, and rnsd became its client, with no interface: the
+    # unit was off Reticulum (seen 2026-12-09 on nest-9b58)
+    said = False
+    while not rnsd_up():
+        if not said and not os.environ.get("SPARROWS_CARRIER_WAITING"):
+            log("waiting for the unit's rnsd")
+            said = True
+        time.sleep(3)
     try:
         RNS.Reticulum(configdir=RNSDIR, require_shared_instance=True)
     except Exception as e:
-        # rnsd not up yet. Reticulum starts once per program: wait, then start again as a new program
-        # (the door's lesson, 2026-12-07)
+        # rnsd went away between the check and the start (a restart). Reticulum starts once per program
+        # (the door's lesson, 2026-12-07), and this one may now hold rnsd's socket: start again AT ONCE as
+        # a new program, which lets go of it, and wait there
         if not os.environ.get("SPARROWS_CARRIER_WAITING"):
             log("waiting for the unit's rnsd (%s): trying again every 20 s" % type(e).__name__)
-        time.sleep(20)
         os.environ["SPARROWS_CARRIER_WAITING"] = "1"
         os.execv(sys.executable, [sys.executable] + sys.argv)
     Carrier().run()
