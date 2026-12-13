@@ -10,6 +10,8 @@ USE_PROCD=1
 # Here rather than in a service of its own: a light update can bring it to units already running
 start_service() {
 	[ ! -f /usr/lib/sparrows/clock ] || /bin/sh /usr/lib/sparrows/clock boot
+	# Where rnsd-run notes the device as rnsd found it (RAM): the hotplug restarts rnsd only if it changed
+	mkdir -p /var/run/rnsd && chown rns:rns /var/run/rnsd && chmod 755 /var/run/rnsd
 	procd_open_instance
 	procd_set_param env PYTHONPATH=/usr/lib/sparrows/python
 	procd_set_param command /bin/sh /usr/lib/sparrows/rnsd-run    # waits for its device's fe80:: address

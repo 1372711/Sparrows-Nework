@@ -2,7 +2,19 @@
 # Start rnsd once its device has a usable fe80:: address. Reticulum's AutoInterface takes the device's
 # link-local address when it starts: started too early, it is "Up" but hears nobody, Peers 0 (seen
 # 2026-11-28 on the Pi 4 nest after a fresh card, until rnsd was restarted by hand).
+#   rnsd-run          start rnsd (by /etc/init.d/rnsd, as user rns)
+#   rnsd-run device   print the device as it is now: its index and its fe80:: address. The hotplug
+#                     (/etc/hotplug.d/iface/90-sparrows-rnsd) compares it with STATE, written below
 DEV=$(sed -n 's/^ *devices *= *//p' /etc/reticulum/config | head -n 1)
+STATE=/var/run/rnsd/device                 # the device as rnsd found it at start (made by /etc/init.d/rnsd)
+
+device() {
+	[ -n "$DEV" ] || return 0
+	printf '%s %s\n' "$(cat "/sys/class/net/$DEV/ifindex" 2>/dev/null)" \
+		"$(ip -6 addr show dev "$DEV" scope link 2>/dev/null | sed -n 's/.*inet6 \(fe80[^/ ]*\).*/\1/p' | head -n 1)"
+}
+[ "$1" != device ] || { device; exit 0; }
+
 N=0
 while [ -n "$DEV" ] && [ "$N" -lt 120 ]; do
 	ip -6 addr show dev "$DEV" scope link 2>/dev/null | grep 'inet6 fe80' | grep -qv tentative && break
@@ -12,10 +24,12 @@ done
 # rnsd must be the shared instance. Its socket (@rns/default) taken by another Reticulum program would
 # make rnsd a client of it, with no interface of its own (seen 2026-12-09, see rns-wait): wait until it
 # is free. The unit's own programs wait for rnsd (rns-wait), so this only lasts a moment, if at all
-N=0
-while grep -q ' @rns/default$' /proc/net/unix 2>/dev/null && [ "$N" -lt 60 ]; do
-	[ "$N" != 0 ] || logger -t rnsd-run "another program holds Reticulum's shared socket: rnsd waits for it to let go"
-	sleep 1; N=$((N + 1))
+M=0
+while grep -q ' @rns/default$' /proc/net/unix 2>/dev/null && [ "$M" -lt 60 ]; do
+	[ "$M" != 0 ] || logger -t rnsd-run "another program holds Reticulum's shared socket: rnsd waits for it to let go"
+	sleep 1; M=$((M + 1))
 done
-[ "$N" -lt 60 ] || logger -t rnsd-run "Reticulum's shared socket still taken after 60 s: rnsd starts anyway, as a client. Stop the other Reticulum programs, then /etc/init.d/rnsd restart"
+[ "$M" -lt 60 ] || logger -t rnsd-run "Reticulum's shared socket still taken after 60 s: rnsd starts anyway, as a client. Stop the other Reticulum programs, then /etc/init.d/rnsd restart"
+# What rnsd starts with. No address found: no record, so the next time the device comes up rnsd restarts
+if [ -n "$DEV" ] && [ "$N" -lt 120 ]; then device > "$STATE" 2>/dev/null; else rm -f "$STATE" 2>/dev/null; fi
 exec /usr/bin/python3 -m RNS.Utilities.rnsd --config /etc/reticulum -s

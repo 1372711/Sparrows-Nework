@@ -5,6 +5,19 @@
 DEV=$(sed -n 's/^ *devices *= *//p' /etc/reticulum/config 2>/dev/null | head -n 1)
 [ -n "$DEV" ] && [ "$DEVICE" = "$DEV" ] || exit 0
 /etc/init.d/rnsd running || exit 0
+# Only if the device changed since rnsd started on it: a new index (the Wi-Fi made again, by
+# `wifi reload`) or a new fe80:: address. The same device coming up needs nothing, and a restart cuts
+# every link through this unit. Seen 2026-12-13 on tree-7cd0: at every boot its Wi-Fi client came up
+# a few seconds after the door had asked; rnsd and the door restarted, and an approver who accepted
+# that first request got "NOT DONE, no answer". rnsd-run writes the device as it found it
+NOW=$(/bin/sh /usr/lib/sparrows/rnsd-run device)
+case "$NOW" in
+	[0-9]*\ fe80*)
+		if [ "$NOW" = "$(cat /var/run/rnsd/device 2>/dev/null)" ]; then
+			logger -t sparrows "$DEV came up again, as rnsd found it at start: nothing restarted"
+			exit 0
+		fi ;;
+esac
 logger -t sparrows "$DEV came up again: rnsd restarted so Reticulum hears the village"
 # Not in the background: a background job of a hotplug script can be cut off between the stop and the
 # start, which left rnsd stopped (seen 2026-11-28 on the tree). rnsd-run waits for the address itself
