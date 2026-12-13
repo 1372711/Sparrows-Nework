@@ -4,3 +4,4 @@
 /etc/nomadnetwork/own/
 /etc/sparrows/carrier/
 /etc/sparrows/layers/
+/etc/sparrows/clock

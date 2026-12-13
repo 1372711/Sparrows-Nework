@@ -5,11 +5,26 @@ START=95
 STOP=10
 USE_PROCD=1
 
+# The unit's clock goes with rnsd (decided 2026-12-13): moved forward before rnsd starts, so its
+# announces are never older than its last ones, then saved every 10 minutes (/usr/lib/sparrows/clock).
+# Here rather than in a service of its own: a light update can bring it to units already running
 start_service() {
+	[ ! -f /usr/lib/sparrows/clock ] || /bin/sh /usr/lib/sparrows/clock boot
 	procd_open_instance
 	procd_set_param env PYTHONPATH=/usr/lib/sparrows/python
 	procd_set_param command /bin/sh /usr/lib/sparrows/rnsd-run    # waits for its device's fe80:: address
 	procd_set_param user rns
 	procd_set_param respawn 3600 5 0
 	procd_close_instance
+	if [ -f /usr/lib/sparrows/clock ]; then
+		procd_open_instance clock
+		procd_set_param command /bin/sh /usr/lib/sparrows/clock keep    # as root: it writes /etc/sparrows
+		procd_set_param respawn 3600 5 0
+		procd_close_instance
+	fi
+}
+
+# A clean stop (a restart, a reboot, an update) saves the time exactly: the next start needs no margin
+stop_service() {
+	[ ! -f /usr/lib/sparrows/clock ] || /bin/sh /usr/lib/sparrows/clock save clean
 }

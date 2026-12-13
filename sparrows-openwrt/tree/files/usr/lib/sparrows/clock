@@ -1,0 +1,73 @@
+#!/bin/sh
+# clock: a clock that never goes back, on units that run Reticulum (decided 2026-12-13, Sparrows Tao,
+# "A clock that never goes back"). Run by /etc/init.d/rnsd.
+#   clock boot          before rnsd starts: move the clock forward to the latest of what it says, the
+#                       time it last saved (plus a margin), and the time its image or layer was built
+#   clock keep          save the time every 10 minutes (a procd instance of rnsd's service)
+#   clock save [clean]  save it now; "clean" when the unit stops cleanly (then no margin is needed)
+#
+# Why. A Pi has no clock that runs while it is off, and the village has no time source: after a reboot
+# a unit started from the newest file in /etc, after a new card from OpenWrt's release date (seen
+# 2026-12-09 and 2026-12-13: October 17 on 9 and 13 December). Every Reticulum announce carries the
+# time it was sent, and a node that already has a path ignores an announce older than the newest it
+# heard from that destination: a unit whose clock went back stays unheard (its door included) until
+# its clock catches up, or the path expires. A clock that only goes forward is enough for that: it
+# need not be right. The margin covers the time between the last save and the stop when the unit was
+# unplugged, so its first announces are never older than its last ones.
+# Status: NOT YET TESTED on a unit. Tried 2026-12-13 on a laptop (sh, GNU date): see the Tao.
+F=${SPARROWS_CLOCK:-/etc/sparrows/clock}
+VERSION_FILE=${SPARROWS_VERSION_FILE:-/etc/sparrows/version}
+EVERY=600                    # seconds between two saves
+MARGIN=660                   # a little more than that
+MAXT=4102444800              # 2100-01-01: a saved time past it is taken for a damaged file
+
+# A number of seconds, plausible as a date: 9 or 10 digits, before MAXT
+secs() {
+	case "$1" in
+		[1-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]|[1-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9])
+			[ "$1" -lt "$MAXT" ] && echo "$1" ;;
+	esac
+}
+
+# The time the image or the last layer was built: LAYER in /etc/sparrows/version, 14 digits, UTC
+built() {
+	local L D
+	L=$(sed -n "s/^LAYER='\([0-9]\{14\}\)'\$/\1/p" "$VERSION_FILE" 2>/dev/null)
+	[ -n "$L" ] || return 0
+	D=$(echo "$L" | sed 's/^\(....\)\(..\)\(..\)\(..\)\(..\)\(..\)$/\1-\2-\3 \4:\5:\6/')
+	secs "$(date -u -d "$D" +%s 2>/dev/null)"
+}
+
+save() {
+	echo "$(date +%s)${1:+ $1}" > "$F.part" && mv "$F.part" "$F"
+}
+
+boot() {
+	local N T S C M B
+	N=$(date +%s)
+	T=$N
+	S='' C=''
+	[ ! -f "$F" ] || read -r S C < "$F"
+	S=$(secs "$S")
+	if [ -n "$S" ]; then
+		if [ "$C" = clean ]; then M=1; else M=$MARGIN; fi
+		[ $((S + M)) -le "$T" ] || T=$((S + M))
+	fi
+	B=$(built)
+	[ -z "$B" ] || [ "$B" -le "$T" ] || T=$B
+	if [ "$T" -gt "$N" ]; then
+		if date -u -s "@$T" >/dev/null 2>&1; then
+			logger -t sparrows-clock "clock moved forward, from $(date -u -d "@$N" '+%F %T') to $(date -u '+%F %T') UTC: it never goes back"
+		else
+			logger -t sparrows-clock "could not set the clock to $T"
+		fi
+	fi
+	save                         # not "clean": a crash from now on gets the margin
+}
+
+case "${1:-}" in
+	boot) boot ;;
+	keep) while sleep "$EVERY"; do save; done ;;
+	save) save "${2:-}" ;;
+	*) echo "Usage: clock boot | keep | save [clean]" >&2; exit 1 ;;
+esac
