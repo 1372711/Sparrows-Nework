@@ -500,6 +500,19 @@ sleep 15; rns status                              # "Shared Instance ... Up" and
 /etc/init.d/sparrows-door start 2>/dev/null      # asks the approvers again if /home is still locked
 grep '@rns' /proc/net/unix                        # @rns/default and @rns/default/rpc: rnsd is the shared instance
 logread | grep -e rns-wait -e rnsd-run           # who waited for rnsd at boot (logread -e keeps only its last -e)
+### clock
+# On a tree or a nest. Not yet tested on a unit. The time it keeps, and what moved it at boot
+cat /etc/sparrows/clock                         # seconds since 1970, saved every 10 min ("clean" after a clean stop)
+date -u -d @"$(cut -d' ' -f1 /etc/sparrows/clock)"   # the same, as a date (UTC)
+logread | grep sparrows-clock                   # "clock moved forward, from ... to ..." when it did
+/etc/init.d/rnsd status                         # running: rnsd, and the clock that saves the time
+
+# A clock set far ahead by mistake (by hand): the right time, then save it. Set back, the unit's
+# announces are ignored until the newest ones others heard from it are older than its clock
+date -u -s 'YYYY-MM-DD hh:mm'
+/etc/init.d/rnsd restart
+
+# Undo: an image or a layer from before 2026-12-13, then  rm /etc/sparrows/clock
 ### base-verify
 uci get system.@system[0].hostname          # <role>-<last 4 hex of the MAC>
 cat /etc/sparrows/version                   # the build it came from
