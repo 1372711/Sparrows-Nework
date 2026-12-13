@@ -267,6 +267,13 @@ class Watch:
             r = self.request(link, "/decide", umsgpack.packb(msg))
             res = umsgpack.unpackb(r) if r else {"ok": False, "error": "no answer"}
             print("%s: %s" % (req["unit"], res.get("state") if res.get("ok") else "NOT DONE, " + res.get("error", "?")))
+            if r is None:
+                # Not decided: the unit's rnsd or door restarted meanwhile (seen 2026-12-13 on tree-7cd0).
+                # If that same request comes again, show it again; a door that restarted asks anew anyway
+                self.seen.discard(req["boot"])
+                print("  The unit didn't get your answer (its Reticulum may have restarted). If it still asks,")
+                print("  its request shows again here at its next announce (every 2 min in its first half hour,")
+                print("  then every 15 min): answer it then.")
             print("Still waiting for the other requests. Ctrl-C to stop.")
             link.teardown()
         finally:
