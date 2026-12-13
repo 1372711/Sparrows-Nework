@@ -106,6 +106,9 @@ ssh root@<station address>       # the new text, with the unit's own name
 # Try a change on one unit first, without rebuilding (gone at the next update)
 vi /etc/banner
 
+# OpenWrt's opkg/apk table after the text: every image hushes it. On a unit made before, by hand:
+touch /etc/profile.d/apk-cheatsheet.hush
+
 # Undo: put the old text back in the build tree and rebuild
 ### perch-verify
 # Find the new perch from a laptop on its cable
