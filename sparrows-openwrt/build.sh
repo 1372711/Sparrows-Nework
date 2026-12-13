@@ -387,6 +387,22 @@ uses_long() {
 	fi
 }
 
+# The devices of devices/ built from OpenWrt's profile $1, when the line names that profile itself (no
+# devices/$1): OpenWrt's rpi-3 image also boots the Pi Zero 2 W. Built from the bare profile, such a device
+# gets nothing of its device file: no name from its own MAC, no firmware or drivers it needs there, no
+# locked /home, no door (seen 2026-12-13: a Pi Zero 2 W built as rpi-3 came up named "tree-", without
+# them). Prints "name (what it is)" for each, or nothing
+covered_by() {
+	local P=$1 D N NM I
+	[ ! -f "$HERE/devices/$P/device.conf" ] || return 0
+	for D in "$HERE"/devices/*/device.conf; do
+		[ -f "$D" ] || continue
+		N=${D%/device.conf}; N=${N##*/}
+		IFS='|' read -r NM _ I _ <<<"$(device_info "$N")"
+		if [ "$I" = "$P" ]; then printf '%s (%s) ' "$N" "${NM:-$N}"; fi
+	done
+}
+
 # Why a device line can't be built (nothing if it can): caught here, not on a mast
 bad_line() {
 	local R=$1 T=${2:-} P=${3:-} X2=${4:-} X5=${5:-} U=${6:--} SPEC=${7:-} REST=${8:-} X MAP
@@ -2505,6 +2521,12 @@ while IFS= read -r LINE; do
 	W=''; [ "$UI" = 1 ] && [ "${UIOK:--}" = ui ] && W='  + web interface'
 	printf '  %2s) %s\n' "$(line_number "$LINE")" "$ROLE on $PROFILE ($TARGET)${SPEC:+, manual}$W"
 	uses_long "$(uses_of "$ROLE" "$PROFILE" "$TX2" "$TX5" "${SPEC:-}")"
+	C=$(covered_by "$PROFILE")
+	if [ -n "$C" ]; then
+		echo "    WARNING: $PROFILE is OpenWrt's image for several boards. Is this unit one of: ${C% }?"
+		echo "    Then build its own line instead: built as $PROFILE, it gets no name from its own MAC, none of"
+		echo "    the firmware and drivers of its device file, no locked /home and no door."
+	fi
 done <<<"$CHOSEN"
 # Every nest image gets the same village address scheme: say so once
 if printf '%s\n' "$CHOSEN" | lines_of_role nest | grep -q . ; then
