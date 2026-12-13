@@ -376,7 +376,15 @@ class Door:
         try:
             sealed = open(os.path.join(SEALED, remote_identity.hash.hex()), "rb").read()
         except FileNotFoundError:
-            return umsgpack.packb({"error": "no sealed key for you on this unit"})
+            # An approver of this image with no copy here: the copies were sealed for other approvers (an
+            # approver who made a new identity, a card rewritten that took old copies back from /home's
+            # header). Seen 2026-12-13 on tree-7cd0. Opening /home once by hand seals them again
+            log("approver %s asked, but no copy of the unlock key is sealed for it here: open /home once "
+                "by hand (sparrows-unlock, or ./build.sh unlock <unit>) to seal it for this image's approvers"
+                % RNS.prettyhexrep(remote_identity.hash))
+            return umsgpack.packb({"error": "no sealed key for you on this unit: its copies were sealed for other "
+                                   "approvers. Its admin opens /home once by hand (./build.sh unlock <unit>, or "
+                                   "sparrows-unlock on it), which seals one for you"})
         # "now" too: a unit has no clock it can trust (no battery, no time server in the village), so
         # the approver shows how long ago it started by the unit's own clock, never a date (2026-11-28)
         ask = {"unit": self.unit, "boot": self.boot_id, "started": self.started, "now": int(time.time()),
@@ -461,6 +469,12 @@ class Door:
         log("%s asks to open /home (door %s, %d approver(s), %d sealed post-quantum%s)"
             % (self.unit, RNS.prettyhexrep(self.dest.hash), len(self.allowed), pq,
                "" if self.kem else ", no ML-KEM here"))
+        # Said at once, not when an approver comes: this image's approvers with no sealed copy here
+        missing = [a for a in self.allowed if not os.path.isfile(os.path.join(SEALED, a.hex()))]
+        if missing:
+            log("%d of the %d approver(s) of this image have no copy of the unlock key here (sealed for other "
+                "approvers): they can't open /home until it is opened once by hand (sparrows-unlock, or "
+                "./build.sh unlock <unit>)" % (len(missing), len(self.allowed)))
         try:
             self.wait()
         finally:
