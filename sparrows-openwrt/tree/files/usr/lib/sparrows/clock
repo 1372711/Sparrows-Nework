@@ -14,7 +14,9 @@
 # its clock catches up, or the path expires. A clock that only goes forward is enough for that: it
 # need not be right. The margin covers the time between the last save and the stop when the unit was
 # unplugged, so its first announces are never older than its last ones.
-# Status: NOT YET TESTED on a unit. Tried 2026-12-13 on a laptop (sh, GNU date): see the Tao.
+# Status: tested 2026-12-13 on tree-7cd0: a new card moved from October 17 to its build time, and the
+# clock did not go back over a reboot; on nest-9b58 a layer brought it (October 17 -> the layer's build
+# time). NOT YET TESTED: an unplugged unit (the margin).
 F=${SPARROWS_CLOCK:-/etc/sparrows/clock}
 VERSION_FILE=${SPARROWS_VERSION_FILE:-/etc/sparrows/version}
 EVERY=600                    # seconds between two saves
