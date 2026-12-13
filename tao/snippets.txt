@@ -499,7 +499,7 @@ sleep 15; rns status                              # "Shared Instance ... Up" and
 /etc/init.d/sparrows-layerd start
 /etc/init.d/sparrows-door start 2>/dev/null      # asks the approvers again if /home is still locked
 grep '@rns' /proc/net/unix                        # @rns/default and @rns/default/rpc: rnsd is the shared instance
-logread -e rns-wait -e rnsd-run                   # who waited for rnsd at boot, and for how long
+logread | grep -e rns-wait -e rnsd-run           # who waited for rnsd at boot (logread -e keeps only its last -e)
 ### base-verify
 uci get system.@system[0].hostname          # <role>-<last 4 hex of the MAC>
 cat /etc/sparrows/version                   # the build it came from
