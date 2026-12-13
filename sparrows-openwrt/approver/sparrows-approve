@@ -210,7 +210,8 @@ class Watch:
             up = threading.Event()
             link = RNS.Link(dest, established_callback=lambda l: up.set())
             if not up.wait(30):
-                print("door %s: no link" % h); return
+                # Seen 2026-12-13 just before tree-7cd0's request: normal while a unit starts
+                print("door %s: no link yet (the unit may still be starting): tried again at its next announce" % h); return
             link.identify(self.ident)
             r = self.request(link, "/ask", None, 20)   # a door answers approvers only: no answer = not on its list
             if r is None:
