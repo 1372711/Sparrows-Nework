@@ -248,6 +248,7 @@ footer{margin-top:3.5rem;padding-top:1rem;border-top:1px solid var(--line);font-
       <a href="#outside"><span lang="en">A hub between villages (VPS)</span><span lang="fr">Un hub entre villages (VPS)</span><span lang="es">Un hub entre pueblos (VPS)</span></a>
       <a href="#lora"><span lang="en">A LoRa flyway (15 km)</span><span lang="fr">Une voie LoRa (15 km)</span><span lang="es">Una ruta LoRa (15 km)</span></a>
       <a href="#lora-village"><span lang="en">LoRa in the village</span><span lang="fr">Le LoRa au village</span><span lang="es">LoRa en el pueblo</span></a>
+      <a href="#lora-layout"><span lang="en">Which radio for what</span><span lang="fr">Quelle radio pour quoi</span><span lang="es">Qué radio para qué</span></a>
       <a href="#growing"><span lang="en">How this page grows</span><span lang="fr">Comment cette page grandit</span><span lang="es">Cómo crece esta página</span></a>
     </div>
     <div class="grp" data-view="glossary">
@@ -3253,19 +3254,19 @@ footer{margin-top:3.5rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <p lang="es">Por la regla firme <a href="#limits">Funciona sola, igual en todas partes</a>, el canal sería fijo para todas las redes Sparrows, como el nombre del Wi-Fi: una radio configurada en un pueblo funciona en todos. El país elegido al construir da la banda. Propuesto para la UE, a decidir tras la prueba:</p>
 <ul lang="en">
   <li><strong>869.525 MHz, 250 kHz wide, SF8, coding rate 5:</strong> the 500 mW sub-band (10 % of the time), about 6 kbit/s. Fast enough for voice notes, far enough for a village when the nest's antenna is high.</li>
-  <li><strong>The air is shared.</strong> Meshtastic's default EU channel sits in the same sub-band, and so would a <a href="#lora">LoRa flyway</a>. LoRa with different settings mostly doesn't decode the other, but it still takes air time. The test must show how much is left.</li>
+  <li><strong>The air is shared.</strong> Meshtastic's default EU channel sits in the same sub-band, and so would a <a href="#lora">LoRa flyway</a>. LoRa with different settings mostly doesn't decode the other, but it still takes air time. The test must show how much is left. On one nest, this channel and the flyway would clash: see <a href="#lora-layout">which radio for what</a>.</li>
   <li><strong>Power:</strong> a pocket radio at 17 dBm with its small antenna is about 50 mW ERP, well under the limit, and saves battery. The nest's board may go higher: see the ERP rule in <a href="#lora">the flyway</a>.</li>
   <li><strong>Other regions:</strong> the same width and SF on the band your law allows (for example 915 MHz in the Americas). Check it.</li>
 </ul>
 <ul lang="fr">
   <li><strong>869,525 MHz, 250 kHz de large, SF8, taux de codage 5 :</strong> la sous-bande à 500 mW (10 % du temps), environ 6 kbit/s. Assez rapide pour les messages vocaux, assez loin pour un village quand l'antenne du nid est haute.</li>
-  <li><strong>L'air est partagé.</strong> Le canal UE par défaut de Meshtastic est dans la même sous-bande, et une <a href="#lora">voie LoRa</a> le serait aussi. Un LoRa aux réglages différents ne décode en général pas l'autre, mais il prend quand même du temps d'antenne. L'essai doit montrer ce qu'il reste.</li>
+  <li><strong>L'air est partagé.</strong> Le canal UE par défaut de Meshtastic est dans la même sous-bande, et une <a href="#lora">voie LoRa</a> le serait aussi. Un LoRa aux réglages différents ne décode en général pas l'autre, mais il prend quand même du temps d'antenne. L'essai doit montrer ce qu'il reste. Sur un même nid, ce canal et la voie se gêneraient : voir <a href="#lora-layout">quelle radio pour quoi</a>.</li>
   <li><strong>Puissance :</strong> une radio de poche à 17 dBm avec sa petite antenne fait environ 50 mW PAR, bien sous la limite, et économise la batterie. La carte du nid peut monter plus haut : voir la règle de la PAR dans <a href="#lora">la voie</a>.</li>
   <li><strong>Autres régions :</strong> la même largeur et le même SF sur la bande que permet votre loi (par exemple 915 MHz sur le continent américain). Le vérifier.</li>
 </ul>
 <ul lang="es">
   <li><strong>869,525 MHz, 250 kHz de ancho, SF8, tasa de codificación 5:</strong> la subbanda de 500 mW (10 % del tiempo), unos 6 kbit/s. Bastante rápido para notas de voz, bastante lejos para un pueblo cuando la antena del nido está alta.</li>
-  <li><strong>El aire se comparte.</strong> El canal UE por defecto de Meshtastic está en la misma subbanda, y también lo estaría una <a href="#lora">ruta LoRa</a>. Un LoRa con otros ajustes en general no descodifica al otro, pero igual ocupa tiempo de antena. La prueba debe mostrar cuánto queda.</li>
+  <li><strong>El aire se comparte.</strong> El canal UE por defecto de Meshtastic está en la misma subbanda, y también lo estaría una <a href="#lora">ruta LoRa</a>. Un LoRa con otros ajustes en general no descodifica al otro, pero igual ocupa tiempo de antena. La prueba debe mostrar cuánto queda. En un mismo nido, este canal y la ruta chocarían: ver <a href="#lora-layout">qué radio para qué</a>.</li>
   <li><strong>Potencia:</strong> una radio de bolsillo a 17 dBm con su antena pequeña son unos 50 mW PRA, muy por debajo del límite, y ahorra batería. La placa del nido puede subir más: ver la regla de la PRA en <a href="#lora">la ruta</a>.</li>
   <li><strong>Otras regiones:</strong> el mismo ancho y el mismo SF en la banda que permita vuestra ley (por ejemplo 915 MHz en América). Comprobarlo.</li>
 </ul>
@@ -3316,6 +3317,164 @@ footer{margin-top:3.5rem;padding-top:1rem;border-top:1px solid var(--line);font-
 <p lang="en"><span class="k">Left to do</span>the test; then, if it is decided, the nest image finds a plugged board by itself and sets the standard channel, with nothing to configure.</p>
 <p lang="fr"><span class="k">Reste à faire</span>l'essai ; puis, si c'est décidé, l'image de nid trouve toute seule une carte branchée et règle le canal standard, sans rien à configurer.</p>
 <p lang="es"><span class="k">Queda</span>la prueba; luego, si se decide, la imagen de nido encuentra sola una placa enchufada y pone el canal estándar, sin nada que configurar.</p>
+
+<h3 id="lora-layout"><span lang="en">Which radio for what: Wi-Fi for people, LoRa between villages</span><span lang="fr">Quelle radio pour quoi : le Wi-Fi pour les gens, le LoRa entre villages</span><span lang="es">Qué radio para qué: Wi-Fi para la gente, LoRa entre pueblos</span> <span class="st idea" data-ui="idea">idea</span></h3>
+<p lang="en">Discussed on 2026-12-16. Not decided, not tested. It ties the two ideas above together. People join over the Wi-Fi, as today. LoRa carries the links between villages (<a href="#lora">LoRa flyways</a>). Pocket radios (<a href="#lora-village">LoRa in the village</a>) stay an extra, on a channel of their own, for where the Wi-Fi doesn't reach.</p>
+<p lang="fr">Discuté le 2026-12-16. Pas décidé, pas testé. Cela relie les deux idées ci-dessus. Les gens se connectent par le Wi-Fi, comme aujourd'hui. Le LoRa porte les liens entre villages (<a href="#lora">voies LoRa</a>). Les radios de poche (<a href="#lora-village">le LoRa au village</a>) restent un plus, sur un canal à elles, pour là où le Wi-Fi ne va pas.</p>
+<p lang="es">Hablado el 2026-12-16. Sin decidir, sin probar. Une las dos ideas de arriba. La gente se conecta por el Wi-Fi, como hoy. LoRa lleva los enlaces entre pueblos (<a href="#lora">rutas LoRa</a>). Las radios de bolsillo (<a href="#lora-village">LoRa en el pueblo</a>) siguen siendo un extra, en un canal propio, para donde no llega el Wi-Fi.</p>
+
+<h4><span lang="en">Why people stay on the Wi-Fi</span><span lang="fr">Pourquoi les gens restent sur le Wi-Fi</span><span lang="es">Por qué la gente se queda en el Wi-Fi</span></h4>
+<ul lang="en">
+  <li><strong>Room on the air.</strong> One LoRa channel carries 3 to 6 kbit/s, shared by everyone in range, and each radio may send only 10 % of the time. A 2 MB photo needs about 45 minutes on air at 6 kbit/s: more than 7 hours under the 10 % rule. A feeder gives tens of Mbit/s.</li>
+  <li><strong>Every phone already has Wi-Fi.</strong> Nothing to buy, nothing to set (<a href="#limits">Works alone, the same everywhere</a>). A LoRa radio is a board per person, flashed and set the same way, and iPhones are poorly served.</li>
+  <li><strong>Care for people.</strong> A pocket radio carries kilometres, and can be located from as far. A phone on the Wi-Fi carries a few hundred metres.</li>
+</ul>
+<ul lang="fr">
+  <li><strong>De la place dans l'air.</strong> Un canal LoRa porte 3 à 6 kbit/s, partagés par tous ceux à portée, et chaque radio ne peut émettre que 10 % du temps. Une photo de 2 Mo demande environ 45 minutes d'antenne à 6 kbit/s : plus de 7 heures avec la règle des 10 %. Une mangeoire donne des dizaines de Mbit/s.</li>
+  <li><strong>Chaque téléphone a déjà le Wi-Fi.</strong> Rien à acheter, rien à régler (<a href="#limits">Marche seul, pareil partout</a>). Une radio LoRa, c'est une carte par personne, flashée et réglée pareil, et les iPhone sont mal servis.</li>
+  <li><strong>Prendre soin des gens.</strong> Une radio de poche porte à des kilomètres, et peut être localisée d'aussi loin. Un téléphone sur le Wi-Fi porte à quelques centaines de mètres.</li>
+</ul>
+<ul lang="es">
+  <li><strong>Sitio en el aire.</strong> Un canal LoRa lleva de 3 a 6 kbit/s, compartidos por todos los que están al alcance, y cada radio solo puede emitir el 10 % del tiempo. Una foto de 2 MB necesita unos 45 minutos en el aire a 6 kbit/s: más de 7 horas con la regla del 10 %. Un comedero da decenas de Mbit/s.</li>
+  <li><strong>Todos los teléfonos ya tienen Wi-Fi.</strong> Nada que comprar, nada que configurar (<a href="#limits">Funciona sola, igual en todas partes</a>). Una radio LoRa es una placa por persona, flasheada y configurada igual, y los iPhone están mal servidos.</li>
+  <li><strong>Cuidar a la gente.</strong> Una radio de bolsillo llega a kilómetros, y se puede localizar desde igual de lejos. Un teléfono en el Wi-Fi llega a unos cientos de metros.</li>
+</ul>
+
+<h4><span lang="en">Why LoRa fits between villages</span><span lang="fr">Pourquoi le LoRa convient entre villages</span><span lang="es">Por qué LoRa encaja entre pueblos</span></h4>
+<ul lang="en">
+  <li><strong>Few radios, fixed, high up, aimed at each other.</strong> Few collisions, a known share of air time, and a slower setting for distance where it is needed.</li>
+  <li><strong>Kept apart from the pocket radios.</strong> On the same channel, every message and announce of the village would take air from the link. Reticulum caps announces at 2 % of an interface's speed (<code>announce_cap</code>), but messages still share the air.</li>
+</ul>
+<ul lang="fr">
+  <li><strong>Peu de radios, fixes, en hauteur, pointées l'une vers l'autre.</strong> Peu de collisions, une part connue du temps d'antenne, et un réglage plus lent pour la distance là où il le faut.</li>
+  <li><strong>Séparé des radios de poche.</strong> Sur le même canal, chaque message et chaque annonce du village prendraient de l'air au lien. Reticulum limite les annonces à 2 % de la vitesse d'une interface (<code>announce_cap</code>), mais les messages partagent quand même l'air.</li>
+</ul>
+<ul lang="es">
+  <li><strong>Pocas radios, fijas, en alto, apuntadas una a otra.</strong> Pocas colisiones, una parte conocida del tiempo de antena, y un ajuste más lento para la distancia donde haga falta.</li>
+  <li><strong>Separado de las radios de bolsillo.</strong> En el mismo canal, cada mensaje y cada anuncio del pueblo quitarían aire al enlace. Reticulum limita los anuncios al 2 % de la velocidad de una interfaz (<code>announce_cap</code>), pero los mensajes siguen compartiendo el aire.</li>
+</ul>
+
+<h4><span lang="en">Two channels in one sub-band</span><span lang="fr">Deux canaux dans une sous-bande</span><span lang="es">Dos canales en una subbanda</span></h4>
+<ul lang="en">
+  <li><strong>The clash.</strong> As proposed above, the flyway (125 kHz at 869.525 MHz) sits inside the village channel (250 kHz at 869.525 MHz). With both on one nest, the two boards would block each other.</li>
+  <li><strong>Way 1: split the sub-band.</strong> Two 125 kHz channels in the 500 mW sub-band: the village on 869.4625 MHz, the flyway on 869.5875 MHz. The village drops to about 3 kbit/s at SF8, but its radios hear signals 3 dB weaker.</li>
+  <li><strong>Way 2: one channel for both,</strong> and one board on the nest. Simpler; the village and the link then share the air.</li>
+  <li><strong>Two boards on one nest:</strong> put the antennas 1 to 2 m apart, one above the other, not side by side. A vertical antenna sends almost nothing straight up or down, so they barely hear each other. While one sends, the other still hears less: acceptable at 10 % of the time.</li>
+</ul>
+<ul lang="fr">
+  <li><strong>Le conflit.</strong> Comme proposé plus haut, la voie (125 kHz à 869,525 MHz) est à l'intérieur du canal du village (250 kHz à 869,525 MHz). Avec les deux sur un même nid, les deux cartes se bloqueraient.</li>
+  <li><strong>Solution 1 : partager la sous-bande.</strong> Deux canaux de 125 kHz dans la sous-bande à 500 mW : le village sur 869,4625 MHz, la voie sur 869,5875 MHz. Le village descend à environ 3 kbit/s en SF8, mais ses radios entendent des signaux 3 dB plus faibles.</li>
+  <li><strong>Solution 2 : un seul canal pour les deux,</strong> et une seule carte sur le nid. Plus simple ; le village et le lien partagent alors l'air.</li>
+  <li><strong>Deux cartes sur un nid :</strong> mettre les antennes à 1 ou 2 m l'une de l'autre, l'une au-dessus de l'autre, pas côte à côte. Une antenne verticale n'émet presque rien droit vers le haut ou le bas, donc elles s'entendent à peine. Pendant que l'une émet, l'autre entend quand même moins bien : acceptable à 10 % du temps.</li>
+</ul>
+<ul lang="es">
+  <li><strong>El choque.</strong> Tal como se propone arriba, la ruta (125 kHz en 869,525 MHz) cae dentro del canal del pueblo (250 kHz en 869,525 MHz). Con los dos en un mismo nido, las dos placas se bloquearían.</li>
+  <li><strong>Opción 1: repartir la subbanda.</strong> Dos canales de 125 kHz en la subbanda de 500 mW: el pueblo en 869,4625 MHz, la ruta en 869,5875 MHz. El pueblo baja a unos 3 kbit/s en SF8, pero sus radios oyen señales 3 dB más débiles.</li>
+  <li><strong>Opción 2: un solo canal para los dos,</strong> y una sola placa en el nido. Más sencillo; el pueblo y el enlace comparten entonces el aire.</li>
+  <li><strong>Dos placas en un nido:</strong> poner las antenas a 1 o 2 m una de otra, una encima de la otra, no una al lado de otra. Una antena vertical casi no emite hacia arriba ni hacia abajo, así que apenas se oyen. Mientras una emite, la otra oye algo peor: aceptable al 10 % del tiempo.</li>
+</ul>
+
+<h4><span lang="en">What an antenna on a roof about 4 m up reaches (estimate)</span><span lang="fr">Ce que couvre une antenne sur un toit à environ 4 m (estimation)</span><span lang="es">Lo que alcanza una antena en un tejado a unos 4 m (estimación)</span></h4>
+<p lang="en">By our estimate, for an 868 MHz SX1262 board, a 5 dBi collinear and the village channel above (SF8, 250 kHz). Only a walk test will tell.</p>
+<p lang="fr">À notre estimation, pour une carte SX1262 en 868 MHz, une colinéaire de 5 dBi et le canal du village ci-dessus (SF8, 250 kHz). Seul un essai en marchant le dira.</p>
+<p lang="es">Según nuestra estimación, para una placa SX1262 en 868 MHz, una colineal de 5 dBi y el canal del pueblo de arriba (SF8, 250 kHz). Solo una prueba caminando lo dirá.</p>
+<ul lang="en">
+  <li>A pocket radio inside a house: 0.3 to 1 km. Walls and roofs cost 10 to 20 dB.</li>
+  <li>A pocket radio outdoors, in streets and gardens: 1 to 3 km.</li>
+  <li>A pocket radio in open fields, with a clear view of the roof: 4 to 6 km.</li>
+  <li>Another antenna on a roof about 4 m up: 3 to 8 km, up to about 12 km over open, flat ground.</li>
+  <li>A water tower or a church tower at the other end: 15 km and more (<a href="#lora">the flyway</a>).</li>
+</ul>
+<ul lang="fr">
+  <li>Une radio de poche dans une maison : 0,3 à 1 km. Les murs et les toits coûtent 10 à 20 dB.</li>
+  <li>Une radio de poche dehors, dans les rues et les jardins : 1 à 3 km.</li>
+  <li>Une radio de poche en plein champ, avec une vue dégagée sur le toit : 4 à 6 km.</li>
+  <li>Une autre antenne sur un toit à environ 4 m : 3 à 8 km, jusqu'à environ 12 km en terrain plat et dégagé.</li>
+  <li>Un château d'eau ou un clocher à l'autre bout : 15 km et plus (<a href="#lora">la voie</a>).</li>
+</ul>
+<ul lang="es">
+  <li>Una radio de bolsillo dentro de una casa: de 0,3 a 1 km. Paredes y tejados cuestan de 10 a 20 dB.</li>
+  <li>Una radio de bolsillo fuera, en calles y jardines: de 1 a 3 km.</li>
+  <li>Una radio de bolsillo en campo abierto, con vista despejada al tejado: de 4 a 6 km.</li>
+  <li>Otra antena en un tejado a unos 4 m: de 3 a 8 km, hasta unos 12 km en terreno llano y despejado.</li>
+  <li>Un depósito de agua o un campanario en el otro extremo: 15 km y más (<a href="#lora">la ruta</a>).</li>
+</ul>
+<ul lang="en">
+  <li><strong>Why so short.</strong> The budget is large (about 140 dB of loss before the signal is lost) and the horizon is far (about 8 km to the ground, 13 km to a radio in a hand). But beyond about 70 m, the reflection off the ground cancels the direct signal: the loss grows with the 4th power of distance instead of the square. Every hedge and row of houses adds its own loss. Halfway along a 1 km path, the Fresnel zone is already about 9 m in radius: at 4 m it is in the ground and the trees.</li>
+  <li><strong>The weak end is the pocket radio:</strong> a small antenna next to a body, at 17 dBm. A good roof antenna helps both ways.</li>
+  <li><strong>What adds range, best first:</strong> height (each doubling gives about 6 dB, about 40 % more range); the antenna above the ridge, clear of the chimney and metal, or the house hides half the circle; a short cable (10 m of thin coax at 868 MHz loses about 5 dB, a quarter of the range); a slower setting (SF10 at 125 kHz hears about 9 dB deeper, about 1.7 times the range, but about 6 times slower, and every radio must change with it).</li>
+</ul>
+<ul lang="fr">
+  <li><strong>Pourquoi si peu.</strong> Le budget est grand (environ 140 dB de pertes avant de perdre le signal) et l'horizon est loin (environ 8 km jusqu'au sol, 13 km jusqu'à une radio tenue en main). Mais au-delà d'environ 70 m, le reflet sur le sol annule le signal direct : la perte croît comme la puissance 4 de la distance au lieu du carré. Chaque haie et chaque rangée de maisons ajoute sa perte. À mi-chemin d'un trajet de 1 km, la zone de Fresnel fait déjà environ 9 m de rayon : à 4 m, elle est dans le sol et les arbres.</li>
+  <li><strong>Le bout faible, c'est la radio de poche :</strong> une petite antenne contre un corps, à 17 dBm. Une bonne antenne de toit aide dans les deux sens.</li>
+  <li><strong>Ce qui donne plus de portée, du plus utile au moins utile :</strong> la hauteur (chaque doublement donne environ 6 dB, environ 40 % de portée en plus) ; l'antenne au-dessus du faîtage, loin de la cheminée et du métal, sinon la maison cache la moitié du cercle ; un câble court (10 m de coaxial fin à 868 MHz perdent environ 5 dB, un quart de la portée) ; un réglage plus lent (SF10 à 125 kHz entend environ 9 dB plus bas, environ 1,7 fois la portée, mais environ 6 fois plus lent, et chaque radio doit changer avec).</li>
+</ul>
+<ul lang="es">
+  <li><strong>Por qué tan poco.</strong> El presupuesto es grande (unos 140 dB de pérdida antes de perder la señal) y el horizonte está lejos (unos 8 km hasta el suelo, 13 km hasta una radio en la mano). Pero más allá de unos 70 m, el reflejo en el suelo anula la señal directa: la pérdida crece con la cuarta potencia de la distancia en vez del cuadrado. Cada seto y cada fila de casas añade su pérdida. A mitad de un trayecto de 1 km, la zona de Fresnel ya tiene unos 9 m de radio: a 4 m está en el suelo y en los árboles.</li>
+  <li><strong>El extremo débil es la radio de bolsillo:</strong> una antena pequeña junto a un cuerpo, a 17 dBm. Una buena antena en el tejado ayuda en los dos sentidos.</li>
+  <li><strong>Lo que da más alcance, de más a menos útil:</strong> la altura (cada vez que se dobla da unos 6 dB, un 40 % más de alcance); la antena por encima de la cumbrera, lejos de la chimenea y del metal, o la casa tapa la mitad del círculo; un cable corto (10 m de coaxial fino a 868 MHz pierden unos 5 dB, una cuarta parte del alcance); un ajuste más lento (SF10 a 125 kHz oye unos 9 dB más abajo, unas 1,7 veces el alcance, pero unas 6 veces más lento, y todas las radios deben cambiar con él).</li>
+</ul>
+
+<h4><span lang="en">Two antennas on one board, or two boards</span><span lang="fr">Deux antennes sur une carte, ou deux cartes</span><span lang="es">Dos antenas en una placa, o dos placas</span></h4>
+<ul lang="en">
+  <li><strong>Two antennas through a splitter:</strong> each gets half the power (about −3.5 dB with the splitter), sending and receiving. Where both reach the same place, their signals add here and cancel there: holes every few tens of cm. Useful only for two directional antennas aimed two ways, when nothing is needed between them. There is no diversity: these boards have one antenna port.</li>
+  <li><strong>Two boards on one roof, same job:</strong> nothing gained. Same height, same obstacles, and every packet goes on the air twice.</li>
+  <li><strong>Two boards, two jobs:</strong> an omni for the village, a Yagi for the flyway. See the two channels above.</li>
+  <li><strong>Two boards, two places:</strong> the better way to cover a village. A tree with its own board on a roof at the other end, each covering its half; Reticulum relays between them. Each relayed message goes on the air twice, which text leaves room for.</li>
+</ul>
+<ul lang="fr">
+  <li><strong>Deux antennes par un répartiteur :</strong> chacune reçoit la moitié de la puissance (environ −3,5 dB avec le répartiteur), à l'émission comme à la réception. Là où les deux arrivent au même endroit, leurs signaux s'ajoutent ici et s'annulent là : des trous toutes les quelques dizaines de cm. Utile seulement pour deux antennes directives pointées dans deux directions, quand rien n'est utile entre les deux. Pas de diversité : ces cartes ont une seule prise d'antenne.</li>
+  <li><strong>Deux cartes sur un toit, même travail :</strong> rien de gagné. Même hauteur, mêmes obstacles, et chaque paquet passe deux fois dans l'air.</li>
+  <li><strong>Deux cartes, deux travaux :</strong> une omni pour le village, une Yagi pour la voie. Voir les deux canaux plus haut.</li>
+  <li><strong>Deux cartes, deux endroits :</strong> la meilleure façon de couvrir un village. Un arbre avec sa propre carte sur un toit à l'autre bout, chacun couvre sa moitié ; Reticulum relaie entre eux. Chaque message relayé passe deux fois dans l'air, ce que le texte permet.</li>
+</ul>
+<ul lang="es">
+  <li><strong>Dos antenas por un divisor:</strong> cada una recibe la mitad de la potencia (unos −3,5 dB con el divisor), al emitir y al recibir. Donde las dos llegan al mismo sitio, sus señales se suman aquí y se anulan allí: huecos cada pocas decenas de cm. Solo sirve para dos antenas directivas apuntadas en dos direcciones, cuando no hace falta nada entre ellas. No hay diversidad: estas placas tienen un solo conector de antena.</li>
+  <li><strong>Dos placas en un tejado, mismo trabajo:</strong> no se gana nada. Misma altura, mismos obstáculos, y cada paquete sale dos veces al aire.</li>
+  <li><strong>Dos placas, dos trabajos:</strong> una omni para el pueblo, una Yagi para la ruta. Ver los dos canales arriba.</li>
+  <li><strong>Dos placas, dos sitios:</strong> la mejor manera de cubrir un pueblo. Un árbol con su propia placa en un tejado del otro extremo, cada uno cubre su mitad; Reticulum retransmite entre ellos. Cada mensaje retransmitido sale dos veces al aire, para lo que el texto deja sitio.</li>
+</ul>
+
+<h4 id="lora-big-files"><span lang="en">Keep big files off LoRa</span><span lang="fr">Garder les gros fichiers hors du LoRa</span><span lang="es">Mantener los archivos grandes fuera de LoRa</span></h4>
+<p lang="en">Asked for on 2026-12-16. Not decided, not tested. The rule: only messages and small pages cross a LoRa link. Files, photos, films and calls stay on the Wi-Fi and the 5 GHz flyways, or travel on a disk carried by hand.</p>
+<p lang="fr">Demandé le 2026-12-16. Pas décidé, pas testé. La règle : seuls les messages et les petites pages passent par un lien LoRa. Les fichiers, photos, films et appels restent sur le Wi-Fi et les voies 5 GHz, ou voyagent sur un disque porté à la main.</p>
+<p lang="es">Pedido el 2026-12-16. Sin decidir, sin probar. La regla: solo los mensajes y las páginas pequeñas cruzan un enlace LoRa. Archivos, fotos, películas y llamadas se quedan en el Wi-Fi y las rutas de 5 GHz, o viajan en un disco llevado a mano.</p>
+<ul lang="en">
+  <li><strong>The problem.</strong> A nest relays whatever a link asks for. Someone on the Wi-Fi in one village who opens a 5 MB file on a tree in the other village would pull it over LoRa: about 6.5 hours on air at 1.7 kbit/s, almost 3 days under the 10 % rule, with the link full for everyone in the meantime.</li>
+  <li><strong>What Reticulum gives.</strong> A relay can't see inside a link (it is encrypted end to end), so it can't see a file's size. Reticulum knows each interface's speed and caps announces at 2 % of it, but it sets no limit on how much crosses an interface (read in rns 1.6.1 on 2026-12-16).</li>
+  <li><strong>What LXMF gives.</strong> A message store refuses messages over a set size: <code>propagation_message_max_accepted_size</code> (in KB, 256 by default) and <code>propagation_sync_max_accepted_size</code> (per exchange with another store, 10240 by default), in lxmd's config. That holds for the store, not for the link: two people writing to each other directly can still send any size.</li>
+</ul>
+<ul lang="fr">
+  <li><strong>Le problème.</strong> Un nid relaie tout ce qu'un lien demande. Quelqu'un sur le Wi-Fi d'un village qui ouvre un fichier de 5 Mo sur un arbre de l'autre village le ferait passer par le LoRa : environ 6 h 30 d'antenne à 1,7 kbit/s, presque 3 jours avec la règle des 10 %, et le lien plein pour tout le monde pendant ce temps.</li>
+  <li><strong>Ce que donne Reticulum.</strong> Un relais ne voit pas l'intérieur d'un lien (il est chiffré de bout en bout), donc il ne voit pas la taille d'un fichier. Reticulum connaît la vitesse de chaque interface et limite les annonces à 2 % de celle-ci, mais ne fixe aucune limite à ce qui traverse une interface (lu dans rns 1.6.1 le 2026-12-16).</li>
+  <li><strong>Ce que donne LXMF.</strong> Une boîte aux lettres refuse les messages au-delà d'une taille fixée : <code>propagation_message_max_accepted_size</code> (en ko, 256 par défaut) et <code>propagation_sync_max_accepted_size</code> (par échange avec une autre boîte, 10240 par défaut), dans la configuration de lxmd. Cela vaut pour la boîte, pas pour le lien : deux personnes qui s'écrivent en direct peuvent toujours envoyer n'importe quelle taille.</li>
+</ul>
+<ul lang="es">
+  <li><strong>El problema.</strong> Un nido retransmite todo lo que pide un enlace. Alguien en el Wi-Fi de un pueblo que abre un archivo de 5 MB en un árbol del otro pueblo lo traería por LoRa: unas 6 horas y media en el aire a 1,7 kbit/s, casi 3 días con la regla del 10 %, y el enlace lleno para todos mientras tanto.</li>
+  <li><strong>Lo que da Reticulum.</strong> Un relevo no ve el interior de un enlace (va cifrado de extremo a extremo), así que no ve el tamaño de un archivo. Reticulum conoce la velocidad de cada interfaz y limita los anuncios al 2 % de ella, pero no pone ningún límite a lo que cruza una interfaz (leído en rns 1.6.1 el 2026-12-16).</li>
+  <li><strong>Lo que da LXMF.</strong> Un buzón rechaza los mensajes por encima de un tamaño fijado: <code>propagation_message_max_accepted_size</code> (en KB, 256 por defecto) y <code>propagation_sync_max_accepted_size</code> (por intercambio con otro buzón, 10240 por defecto), en la configuración de lxmd. Vale para el buzón, no para el enlace: dos personas que se escriben directamente pueden seguir enviando cualquier tamaño.</li>
+</ul>
+<p lang="en">Ways to explore:</p>
+<p lang="fr">Pistes à explorer :</p>
+<p lang="es">Caminos por explorar:</p>
+<ol lang="en">
+  <li><strong>Only the message stores cross.</strong> The nest doesn't relay between LoRa and the Wi-Fi; its store syncs with the other village's store over LoRa, with a small limit (for example 16 KB: a long text, a voice note of about a minute). Messages cross, minutes late; pages, files and calls don't. To check: what this needs on the nest (no transport between the two, or a second Reticulum just for LoRa), and how the pocket radios then reach the village.</li>
+  <li><strong>A byte budget per link.</strong> The relay counts what each link sends over LoRa and closes it past a set amount. It needs no look inside. Reticulum can't do it today: a change to propose to its author, not a copy of Reticulum changed by us.</li>
+  <li><strong>Big files go another way:</strong> a 5 GHz flyway where the two ends see each other, or a disk carried by hand (<a href="#card-copy">a big file straight onto a unit's card</a>).</li>
+</ol>
+<ol lang="fr">
+  <li><strong>Seules les boîtes aux lettres traversent.</strong> Le nid ne relaie pas entre le LoRa et le Wi-Fi ; sa boîte se synchronise avec celle de l'autre village par le LoRa, avec une petite limite (par exemple 16 ko : un long texte, un message vocal d'environ une minute). Les messages passent, avec quelques minutes de retard ; les pages, fichiers et appels non. À vérifier : ce qu'il faut sur le nid (pas de transport entre les deux, ou un second Reticulum rien que pour le LoRa), et comment les radios de poche rejoignent alors le village.</li>
+  <li><strong>Un budget d'octets par lien.</strong> Le relais compte ce que chaque lien envoie par le LoRa et le ferme au-delà d'une quantité fixée. Pas besoin de voir l'intérieur. Reticulum ne sait pas le faire aujourd'hui : un changement à proposer à son auteur, pas une copie de Reticulum modifiée par nous.</li>
+  <li><strong>Les gros fichiers passent ailleurs :</strong> une voie 5 GHz là où les deux bouts se voient, ou un disque porté à la main (<a href="#card-copy">un gros fichier directement sur la carte d'un boîtier</a>).</li>
+</ol>
+<ol lang="es">
+  <li><strong>Solo cruzan los buzones.</strong> El nido no retransmite entre LoRa y el Wi-Fi; su buzón se sincroniza con el del otro pueblo por LoRa, con un límite pequeño (por ejemplo 16 KB: un texto largo, una nota de voz de un minuto más o menos). Los mensajes cruzan, con unos minutos de retraso; las páginas, archivos y llamadas no. Por comprobar: qué hace falta en el nido (sin transporte entre los dos, o un segundo Reticulum solo para LoRa), y cómo llegan entonces las radios de bolsillo al pueblo.</li>
+  <li><strong>Un presupuesto de bytes por enlace.</strong> El relevo cuenta lo que cada enlace envía por LoRa y lo cierra pasada una cantidad fijada. No hace falta ver el interior. Reticulum no lo hace hoy: un cambio que proponer a su autor, no una copia de Reticulum cambiada por nosotros.</li>
+  <li><strong>Los archivos grandes van por otro lado:</strong> una ruta de 5 GHz donde los dos extremos se ven, o un disco llevado a mano (<a href="#card-copy">un archivo grande directamente en la tarjeta de una unidad</a>).</li>
+</ol>
+<p lang="en"><span class="k">Left to do</span>decide this layout; walk the village with a pocket radio to see what a roof really reaches; choose how to keep big files off LoRa.</p>
+<p lang="fr"><span class="k">Reste à faire</span>décider ce plan ; faire le tour du village avec une radio de poche pour voir ce qu'un toit couvre vraiment ; choisir comment garder les gros fichiers hors du LoRa.</p>
+<p lang="es"><span class="k">Queda</span>decidir este plan; recorrer el pueblo con una radio de bolsillo para ver lo que alcanza de verdad un tejado; elegir cómo mantener los archivos grandes fuera de LoRa.</p>
 
 <h3 id="growing"><span lang="en">How this page grows</span><span lang="fr">Comment cette page grandit</span><span lang="es">Cómo crece esta página</span></h3>
 <p lang="en">Since 2026-11-29 the page shows one theme at a time, chosen in the contents menu (the Contents button on a phone): Start here, the Way, the network, building, looking after it, the open road, the glossary. Every link to a section still works and opens its theme. "The whole handbook on one page" shows everything, to search it or print it. Without JavaScript, the whole page shows.</p>
