@@ -384,13 +384,14 @@ python3 -m venv ~/rns && ~/rns/bin/pip install rns
 ~/rns/bin/rnodeconf /dev/ttyACM0 --info      # firmware version, board, frequency range
 
 # ---- On each nest: the board on USB, readable by the rns user ----
-ls -l /dev/serial/by-id/                     # a stable name for the board
-# The image needs the USB serial driver (kmod-usb-acm), and the rns user must be able to open the board
+ls /dev/ttyACM* /dev/ttyUSB*                 # the board. OpenWrt has no udev, so no /dev/serial/by-id
+# The image needs the USB serial driver: kmod-usb-acm (ttyACM), or kmod-usb-serial-cp210x or -ch341 (ttyUSB)
+chown rns /dev/ttyACM0                       # rnsd runs as rns. Lost at the next plug or reboot: by hand for now
 # Add under [interfaces] in /etc/reticulum/config. The SAME radio values at both ends.
   [[LoRa flyway]]
     type = RNodeInterface
     enabled = yes
-    port = /dev/serial/by-id/<the board>
+    port = /dev/ttyACM0           # the name ls showed (ttyUSB0 for a CP210x or CH34x board)
     frequency = 869525000         # middle of 869.4-869.65 MHz: 500 mW ERP, 10 % of the time
     bandwidth = 125000
     spreadingfactor = 9           # about 1.7 kbit/s. Higher = farther and slower
@@ -765,11 +766,12 @@ python3 -m venv ~/rns && ~/rns/bin/pip install rns
 #   Frequency 869525000   Bandwidth 250000   Spreading factor 8   Coding rate 5   TX power 17
 
 # ---- On the nest: the board on USB. Add under [interfaces] in /etc/reticulum/config ----
-ls -l /dev/serial/by-id/                     # a stable name for the board
+ls /dev/ttyACM* /dev/ttyUSB*                 # the board. OpenWrt has no udev, so no /dev/serial/by-id
+chown rns /dev/ttyACM0                       # rnsd runs as rns. Lost at the next plug or reboot: by hand for now
   [[Sparrows LoRa]]
     type = RNodeInterface
     enabled = yes
-    port = /dev/serial/by-id/<the board>
+    port = /dev/ttyACM0           # the name ls showed (ttyUSB0 for a CP210x or CH34x board)
     frequency = 869525000         # 869.4-869.65 MHz: 500 mW ERP, 10 % of the time
     bandwidth = 250000            # the whole sub-band
     spreadingfactor = 8           # about 6 kbit/s: text and voice notes
