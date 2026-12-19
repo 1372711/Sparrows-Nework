@@ -19,8 +19,9 @@ ssh-keygen -t ed25519 -C "sparrows-admin"     # Enter = default path ~/.ssh/id_e
 # without that file, the only way back into a station is failsafe mode at the unit.
 cd sparrows-openwrt && mkdir -p keys secrets
 ### owrt-use
-# Layout:  sparrows-openwrt/profiles.txt   role, target, device, power per band, web interface, [uses=]
+# Layout:  sparrows-openwrt/profiles.txt   role, target, device, power per band, web interface, [uses=] [lora=]
 #          sparrows-openwrt/uses.txt       what each port and radio does, per role
+#          sparrows-openwrt/lora.txt       the LoRa channels, per region (lines with lora=)
 #          sparrows-openwrt/build.sh       ./build.sh [page|menu|all|uses|<numbers and roles>], ./build.sh sd
 #          sparrows-openwrt/builder/       the builder page: build in a browser (./build.sh on a desktop)
 #          sparrows-openwrt/common/ station/   files for every unit: base, ports and radios
@@ -383,33 +384,20 @@ python3 -m venv ~/rns && ~/rns/bin/pip install rns
 ~/rns/bin/rnodeconf --autoinstall            # pick the board (e.g. LilyGO T3S3, SX1262) and 868 MHz
 ~/rns/bin/rnodeconf /dev/ttyACM0 --info      # firmware version, board, frequency range
 
-# ---- On each nest: the board on USB, readable by the rns user ----
-ls /dev/ttyACM* /dev/ttyUSB*                 # the board. OpenWrt has no udev, so no /dev/serial/by-id
-# The image needs the USB serial driver: kmod-usb-acm (ttyACM), or kmod-usb-serial-cp210x or -ch341 (ttyUSB)
-chown rns /dev/ttyACM0                       # rnsd runs as rns. Lost at the next plug or reboot: by hand for now
-# Add under [interfaces] in /etc/reticulum/config. The SAME radio values at both ends.
-  [[LoRa flyway]]
-    type = RNodeInterface
-    enabled = yes
-    port = /dev/ttyACM0           # the name ls showed (ttyUSB0 for a CP210x or CH34x board)
-    frequency = 869525000         # middle of 869.4-869.65 MHz: 500 mW ERP, 10 % of the time
-    bandwidth = 125000
-    spreadingfactor = 9           # about 1.7 kbit/s. Higher = farther and slower
-    codingrate = 5
-    txpower = 17                  # dBm on the board. ERP = txpower + antenna dBi - cable loss - 2.15, max 27
-    airtime_limit_long = 9        # % of the time over the long window: under the 10 % of the law
-    airtime_limit_short = 33      # % over the short window: bursts allowed, the long limit still holds
+# ---- Both nests: built with lora=flyway and the SAME secrets/lora.key (see "LoRa in the images") ----
+#   nest+feeder bcm27xx/bcm2711 rpi-4   17   -   ui  lora=flyway,14    # power: the build says the
+#                                                                     # largest antenna it allows
+# The channel comes from lora.txt, the same at both ends: in the EU 869.5875 MHz, 125 kHz, SF9
 
-# Apply and verify on the nest
-/etc/init.d/rnsd restart && /etc/init.d/lxmd restart
-rns status                        # "LoRa flyway" Up, its airtime and channel load
-logread -e rnsd | tail -n 50      # no serial error
+# Verify on each nest, the board in a USB port
+sparrows-lora status                         # Built for: LoRa flyway ...   Board: /dev/ttyACM0
+rns status                                   # "Sparrows LoRa" Up, its airtime and channel load
 # From a laptop in this village: the other village's nest is reachable over LoRa
 rnpath <lxmd address of the other nest>      # a path, 2 or more hops
 rnprobe rnstransport.probe <the other nest's transport hash>   # RSSI and SNR (needs respond_to_probes = Yes there)
 
-# Undo on the nest: enabled = no on that block (or delete it), then
-/etc/init.d/rnsd restart && /etc/init.d/lxmd restart
+# Undo: the nest's line without lora=, then a new image. For a while only: unplug the board, then
+/etc/init.d/rnsd restart                     # started without the board, rnsd leaves the interface out
 ### nest-build
 # Not yet tested. ---- On the admin laptop: the line is already in profiles.txt ----
 #   nest+feeder bcm27xx/bcm2711 rpi-4   17   -   ui
@@ -762,34 +750,38 @@ python3 -m venv ~/rns && ~/rns/bin/pip install rns
 ~/rns/bin/rnodeconf /dev/ttyACM0 -b          # Bluetooth on (pocket radios used with a phone)
 # Leave it in normal (host-controlled) mode: the app or the nest sets the channel at each start
 
-# ---- In Sideband, on each phone (Hardware -> RNode). The same values everywhere ----
-#   Frequency 869525000   Bandwidth 250000   Spreading factor 8   Coding rate 5   TX power 17
+# ---- In Sideband, on each phone (Hardware -> RNode). The same values everywhere (lora.txt, EU) ----
+#   Frequency 869462500   Bandwidth 125000   Spreading factor 8   Coding rate 5   TX power 17
 
-# ---- On the nest: the board on USB. Add under [interfaces] in /etc/reticulum/config ----
-ls /dev/ttyACM* /dev/ttyUSB*                 # the board. OpenWrt has no udev, so no /dev/serial/by-id
-chown rns /dev/ttyACM0                       # rnsd runs as rns. Lost at the next plug or reboot: by hand for now
-  [[Sparrows LoRa]]
-    type = RNodeInterface
-    enabled = yes
-    port = /dev/ttyACM0           # the name ls showed (ttyUSB0 for a CP210x or CH34x board)
-    frequency = 869525000         # 869.4-869.65 MHz: 500 mW ERP, 10 % of the time
-    bandwidth = 250000            # the whole sub-band
-    spreadingfactor = 8           # about 6 kbit/s: text and voice notes
-    codingrate = 5
-    txpower = 17                  # ERP = txpower + antenna dBi - cable loss - 2.15, max 27
-    airtime_limit_long = 9        # under the 10 % of the law
-    airtime_limit_short = 33
-    # mode = access_point         # to try later: fewer announces on the air
-
-# Apply and verify on the nest
-/etc/init.d/rnsd restart && /etc/init.d/lxmd restart
+# ---- The nest: built with lora=village (see "LoRa in the images"), the board in a USB port ----
+#   nest+feeder bcm27xx/bcm2711 rpi-4   17   -   ui  lora=village
+sparrows-lora status              # Built for: LoRa village ...   Board: /dev/ttyACM0
 rns status                        # "Sparrows LoRa" Up, its airtime and channel load
-logread -e rnsd | tail -n 50      # no serial error
 # From a phone on the Sparrows Wi-Fi: the LoRa phone shows up in Sideband's announces; send it a message
 
-# Undo on the nest: enabled = no on that block (or delete it), then
-/etc/init.d/rnsd restart && /etc/init.d/lxmd restart
+# Undo on the nest: its line without lora=, then a new image (for a while: unplug the board,
+#   then /etc/init.d/rnsd restart)
 # Undo on a phone: turn off "Connect via RNode" in Sideband
+### lora-image
+# Not yet tested on a unit. ---- On the admin laptop: the unit's line in profiles.txt, with lora= ----
+#   nest+feeder bcm27xx/bcm2711 rpi-4   17   -   ui  lora=village       # the pocket radios' channel
+#   tree        bcm27xx/bcm2710 rpi-zero-2-w 17 - ui lora=flyway,14     # a link to other villages, 14 dBm
+cat lora.txt                     # the channels, per region; the country in local.conf picks the line
+# A flyway only: its key, the SAME file in every village it links (or "Make a new key" in the builder page)
+head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32 > secrets/lora.key
+./build.sh uses                  # each line's LoRa row
+./build.sh nest                  # or the line's number. It says the largest antenna for the power asked
+
+# ---- On the unit, the board in a USB port ----
+sparrows-lora status             # what it was built for, the board in use, Reticulum's interface
+logread -e sparrows-lora         # "LoRa board on /dev/ttyACM0 (firmware 1.82, ESP32): village, ..."
+rns status                       # "Sparrows LoRa" Up, its airtime and channel load
+ls -l /var/run/sparrows/lora     # -> /dev/ttyACM0, a port that belongs to rns (rnsd's user)
+# A board on a unit built without lora=, or a second board: logged, never sent from
+logread -e sparrows-lora | grep 'off the air'
+
+# Undo: the line without lora=, then a new image. For a while only: unplug the board, then
+/etc/init.d/rnsd restart         # started without the board, rnsd leaves the interface out
 ### speed-check
 # Not yet tested. ---- From the laptop: the network alone, 100 MB through SSH, nothing written to a disk ----
 dd if=/dev/zero bs=1M count=100 | ssh root@<unit address> 'cat > /dev/null'   # dd prints the rate at the end
