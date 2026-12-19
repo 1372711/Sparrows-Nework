@@ -83,6 +83,8 @@
 #                        Each: one line of 8 to 63 printable ASCII characters, ideally letters/digits only.
 #                        Generate one: head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32
 #                        Images with a flyway contain its key: never publish them.
+#   secrets/lora.key     the LoRa flyway's key (lines with lora=flyway): the same in every village the
+#                        flyway links. 8 to 63 letters and digits only (it goes in Reticulum's config)
 #   secrets/home/        made by ./build.sh home: one passphrase per unit's /home. Never in an image
 #   keys/approvers.txt   the approvers of the locked /home: one line each, as  sparrows-approve id  prints
 #                        it: the Reticulum public key (128 hex), then maybe " pq1:" and the post-quantum
@@ -129,6 +131,11 @@ PKG_reticulum="python3 python3-cryptography python3-pyserial iw"
 PKG_home="cryptsetup kmod-crypto-xts kmod-fs-ext4 e2fsprogs sfdisk partx-utils blkid openssl-util"
 # Light updates (sparrows-layer): usign checks the signers' signatures. About 10 KB
 PKG_layer="usign"
+# A LoRa board (RNode firmware) on USB: the USB serial drivers, in every image that runs Reticulum, so a
+# board plugged into a unit built without lora= is found and logged (decided 2026-12-19), never used.
+# ESP32-S3 and nRF52 boards (T3S3, T-Beam Supreme, RAK4631) show up as ttyACM; boards with a USB chip
+# (Heltec V3: CP2102; others: CH340) as ttyUSB. Reticulum's RNode interface and pyserial are already there
+PKG_lora="kmod-usb-acm kmod-usb-serial-cp210x kmod-usb-serial-ch341"
 # LuCI = luci-light minus its firewall and PPP pages. luci-light itself would bring firewall4 and
 # nftables back (luci-app-firewall needs a firewall): no firewall is a hard rule. No HTTPS: it only
 # listens on 127.0.0.1 and ::1
@@ -242,7 +249,7 @@ ask_approvers() {
 	echo "  $N approver(s), kept in keys/approvers.txt (no names). Change it there, then rebuild and update."
 }
 
-# The device lines of profiles.txt: role target profile tx2 tx5 [ui] [uses=...]. A # starts a comment anywhere
+# The device lines of profiles.txt: role target profile tx2 tx5 [ui] [uses=...] [lora=...]. A # starts a comment anywhere
 profiles() { awk '{ sub(/#.*/, "") } NF { $1 = $1; print }' "$HERE/profiles.txt"; }
 
 # ---------------------------------------------------------------- uses of each interface
@@ -253,15 +260,34 @@ ROLES=$(presets | awk '{ printf "%s ", $1 }'); ROLES=${ROLES% }
 
 has() { case " $1 " in *" $2 "*) return 0 ;; esac; return 1; }
 
-# What a device's radios can do: CAN2 / CAN5 in devices/<profile>/device.conf, else everything
+# What a device's radios can do: CAN2 / CAN5 in devices/<profile>/device.conf, else everything. CANL:
+# the LoRa uses a USB board can have there (village, flyway); none without a device file that says so
 can() (
-	CAN2='feeder flyway join' CAN5='feeder flyway join'
+	CAN2='feeder flyway join' CAN5='feeder flyway join' CANL=''
 	if [ -f "$HERE/devices/$1/device.conf" ]; then
 		# shellcheck source=/dev/null
 		. "$HERE/devices/$1/device.conf"
 	fi
-	echo "$CAN2|$CAN5"
+	echo "$CAN2|$CAN5|$CANL"
 )
+
+# The columns after ui: uses=... (manual mode) and lora=... (a LoRa board), in that order. Given as one
+# string, split into words on purpose
+# shellcheck disable=SC2048
+extra_uses() { local W; for W in $*; do case "$W" in uses=*) echo "$W"; return 0 ;; esac; done; }
+# shellcheck disable=SC2048
+extra_lora() { local W; for W in $*; do case "$W" in lora=*) echo "${W#lora=}"; return 0 ;; esac; done; }
+
+# The LoRa channel of a use (village, flyway) in a country, from lora.txt: frequency bandwidth sf cr
+# erp airtime. Nothing when lora.txt has no line for that country: then the build refuses lora=
+lora_channel() {
+	awk -v u="$1" -v c="$2" '{ sub(/#.*/, "") } NF >= 9 && $2 == u {
+		n = split($9, cs, ","); for (i = 1; i <= n; i++) if (cs[i] == c) { print $3, $4, $5, $6, $7, $8; exit } }' \
+		"$HERE/lora.txt" 2>/dev/null || true
+}
+
+# The LoRa flyway's key goes in Reticulum's config, where a # or a quote would cut it: letters and digits
+lora_key_ok() { [[ "$(head -n 1 "$1")" =~ ^[A-Za-z0-9]{8,63}$ ]] && [ "$(wc -l < "$1")" -le 1 ]; }
 
 # What devices/<profile>/device.conf says of a device: NAME|TARGET|OpenWrt profile|CAN2|CAN5. Without
 # that folder, a profile of OpenWrt used as it is: no name, any target, its own profile, every use
@@ -274,12 +300,15 @@ device_info() (
 	echo "$DEVICE_NAME|$DEVICE_TARGET|$IB_PROFILE|$CAN2|$CAN5"
 )
 
-# The uses of a device line, as PORTS|USE2|USE5|RETICULUM|NEST (e.g. wire|flyway feeder|feeder|0|0),
-# or why it can't be built (and returns 1). A role's preset is lenient (a band set to - is simply
-# off); a manual uses= line is strict (it says exactly what it wants).
+# The uses of a device line, as PORTS|USE2|USE5|RETICULUM|NEST|LORA (e.g. wire|flyway feeder|feeder|0|0|off,
+# or ...|1|1|village,17), or why it can't be built (and returns 1). A role's preset is lenient (a band set
+# to - is simply off); a manual uses= line is strict (it says exactly what it wants). $5: the columns after
+# ui (uses=... and lora=...)
 uses_of() {
 	local R=$1 P=$2 X2=$3 X5=$4 SPEC=${5:-} PORTS='' U2='' U5='' S='' RNS=0 NEST=0 MANUAL=0
-	local PART L A B C D W X C2 C5 N
+	local PART L A B C D W X C2 C5 CL N LORA LU LX
+	LORA=$(extra_lora "$SPEC")
+	SPEC=$(extra_uses "$SPEC")
 	if [ -n "$SPEC" ]; then
 		MANUAL=1
 		IFS=, read -r PORTS U2 U5 S X <<<"${SPEC#uses=}"
@@ -324,7 +353,7 @@ uses_of() {
 		U5=''
 	fi
 	# What the chip can do (device.conf)
-	IFS='|' read -r C2 C5 <<<"$(can "$P")"
+	IFS='|' read -r C2 C5 CL <<<"$(can "$P")"
 	for W in $U2; do has "$C2" "$W" || { echo "this device's 2.4 GHz radio can't do '$W' (devices/$P/device.conf)"; return 1; }; done
 	for W in $U5; do has "$C5" "$W" || { echo "this device's 5 GHz radio can't do '$W' (devices/$P/device.conf)"; return 1; }; done
 
@@ -342,21 +371,34 @@ uses_of() {
 	if [ -z "$U2$U5" ] && [ "$RNS" = 0 ]; then
 		echo "with these bands, this unit would do nothing"; return 1
 	fi
-	echo "$PORTS|${U2:-off}|${U5:-off}|$RNS|$NEST"
+	# A LoRa board (lora=<use>[,<dBm at the board>]): on a unit that runs Reticulum, on a device with a
+	# USB port for it. One board per unit for now (decided 2026-12-19)
+	if [ -n "$LORA" ]; then
+		IFS=, read -r LU LX X <<<"$LORA"
+		LX=${LX:-17}
+		case "$LU" in village|flyway) ;; *) echo "lora=$LORA: the use is village or flyway"; return 1 ;; esac
+		{ [[ "$LX" =~ ^([0-9]|1[0-9]|2[0-2])$ ]] && [ -z "$X" ]; } || \
+			{ echo "lora=$LORA: the power at the board is 0 to 22 dBm, e.g. lora=$LU,17"; return 1; }
+		[ "$RNS" = 1 ] || { echo "lora=$LU: a LoRa board needs Reticulum (a tree or a nest)"; return 1; }
+		has "$CL" "$LU" || { echo "lora=$LU: this device has no USB port for a LoRa board (CANL in devices/$P/device.conf)"; return 1; }
+		LORA="$LU,$LX"
+	fi
+	echo "$PORTS|${U2:-off}|${U5:-off}|$RNS|$NEST|${LORA:-off}"
 }
 
 # One line: "ports wire | 2.4 flyway+feeder | 5 feeder | Reticulum"
 uses_short() {
-	local PORTS U2 U5 RNS NEST
-	IFS='|' read -r PORTS U2 U5 RNS NEST <<<"$1"
-	printf 'ports %s | 2.4 %s | 5 %s%s' "$PORTS" "${U2// /+}" "${U5// /+}" \
-		"$( if [ "$NEST" = 1 ]; then echo ' | nest'; elif [ "$RNS" = 1 ]; then echo ' | Reticulum'; fi )"
+	local PORTS U2 U5 RNS NEST LORA
+	IFS='|' read -r PORTS U2 U5 RNS NEST LORA <<<"$1"
+	printf 'ports %s | 2.4 %s | 5 %s%s%s' "$PORTS" "${U2// /+}" "${U5// /+}" \
+		"$( if [ "$NEST" = 1 ]; then echo ' | nest'; elif [ "$RNS" = 1 ]; then echo ' | Reticulum'; fi )" \
+		"$( [ "${LORA:-off}" = off ] || echo " | LoRa ${LORA%,*}" )"
 }
 
 # What each interface will do, in words
 uses_long() {
-	local PORTS U2 U5 RNS NEST B U W T FIRST
-	IFS='|' read -r PORTS U2 U5 RNS NEST <<<"$1"
+	local PORTS U2 U5 RNS NEST LORA B U W T FIRST
+	IFS='|' read -r PORTS U2 U5 RNS NEST LORA <<<"$1"
 	if [ "$PORTS" = wire ]; then
 		printf '    %-10s %s\n' 'Ethernet' "wire: cable to the site's switch, part of the village (bridged)"
 	else
@@ -385,6 +427,13 @@ uses_long() {
 		printf '    %-10s %s\n' '' 'nest: router advertisements, DNS (sparrows.lan, catch-all), the welcome page,'
 		printf '    %-10s %s\n' '' '      the message store (lxmd), on a fixed village address from the MAC'
 	fi
+	case "${LORA:-off}" in
+		village,*) printf '    %-10s %s\n' 'LoRa' "village: the pocket radios' channel, joined to the village by Reticulum, ${LORA#*,} dBm" ;;
+		flyway,*)  printf '    %-10s %s\n' 'LoRa' "flyway: a LoRa link to other villages (key: secrets/lora.key), ${LORA#*,} dBm" ;;
+	esac
+	if [ "${LORA:-off}" != off ]; then
+		printf '    %-10s %s\n' '' '      a USB board with RNode firmware; the channel comes from lora.txt and the country'
+	fi
 }
 
 # The devices of devices/ built from OpenWrt's profile $1, when the line names that profile itself (no
@@ -405,9 +454,17 @@ covered_by() {
 
 # Why a device line can't be built (nothing if it can): caught here, not on a mast
 bad_line() {
-	local R=$1 T=${2:-} P=${3:-} X2=${4:-} X5=${5:-} U=${6:--} SPEC=${7:-} REST=${8:-} X MAP
+	local R=$1 T=${2:-} P=${3:-} X2=${4:-} X5=${5:-} U=${6:--} SPEC='' LORA='' W X MAP LU
+	# The columns after ui: uses=... then lora=..., each once (one string or several: split on purpose)
+	# shellcheck disable=SC2048
+	for W in ${*:7}; do
+		case "$W" in
+			uses=*) [ -z "$SPEC$LORA" ] || { echo "uses=... comes once, before lora=..."; return; }; SPEC=$W ;;
+			lora=*) [ -z "$LORA" ] || { echo "lora=... comes once"; return; }; LORA=$W ;;
+			*) echo "column '$W' is not uses=... or lora=... (too many columns?)"; return ;;
+		esac
+	done
 	if [ -n "$SPEC" ]; then
-		[[ "$SPEC" =~ ^uses= ]] || { echo "7th column '$SPEC' is not uses=..."; return; }
 		[[ "$R" =~ ^[a-z][a-z0-9-]*$ ]] || { echo "name '$R' (manual line): letters, digits and - only"; return; }
 	else
 		[[ "$R" =~ ^[a-z][a-z0-9+]*$ ]] || { echo "role '$R' is not a role or roles joined with +"; return; }
@@ -422,8 +479,12 @@ bad_line() {
 		[[ "$X" =~ ^(-|[0-9]|[12][0-9]|30)$ ]] || { echo "radio power '$X' is not - or 0 to 30 dBm"; return; }
 	done
 	[[ "$U" =~ ^(ui|-)$ ]] || { echo "6th column '$U' is not ui or -"; return; }
-	[ -z "$REST" ] || { echo "too many columns"; return; }
-	MAP=$(uses_of "$R" "$P" "$X2" "$X5" "$SPEC") || echo "$MAP"
+	MAP=$(uses_of "$R" "$P" "$X2" "$X5" "$SPEC $LORA") || { echo "$MAP"; return; }
+	# The LoRa channel comes from the country: none in lora.txt, no LoRa (never a guess at a band)
+	LU=${MAP##*|}; LU=${LU%,*}
+	if [ "$LU" != off ] && [ -n "$COUNTRY" ] && [ -z "$(lora_channel "$LU" "$COUNTRY")" ]; then
+		echo "lora=$LU: lora.txt has no LoRa channel for $COUNTRY (check your country's law, then add a line there)"
+	fi
 }
 
 ib_name() { echo "openwrt-imagebuilder-${VER}-${1/\//-}.Linux-x86_64"; }
@@ -584,11 +645,21 @@ skip() { echo "$*" >&2; echo "$*" >> "$BUILD/.skipped"; exit 0; }
 # names, the device, the locked /home, the radio keys, the packages, and the kind and base that a light
 # update (a layer) must match. LAYER_ONLY=1: for a layer, which carries no secret, so none is needed
 line_setup() {
-	ROLE=$1 TARGET=$2 PROFILE=$3 TX2=$4 TX5=$5 UIOK=${6:--} SPEC=${7:-}
+	ROLE=$1 TARGET=$2 PROFILE=$3 TX2=$4 TX5=$5 UIOK=${6:--} SPEC="${*:7}"
 	MAP=$(uses_of "$ROLE" "$PROFILE" "$TX2" "$TX5" "$SPEC") || die "$ROLE $PROFILE: $MAP"
-	IFS='|' read -r PORTS USE2 USE5 RNS NEST <<<"$MAP"
+	IFS='|' read -r PORTS USE2 USE5 RNS NEST LORA <<<"$MAP"
 	[ "$USE2" != off ] || USE2=''
 	[ "$USE5" != off ] || USE5=''
+	# A LoRa board: its use and power from the line, its channel from lora.txt and the country
+	LORA_USE='' LORA_TX='' LORA_CH=''
+	if [ "$LORA" != off ]; then
+		LORA_USE=${LORA%,*} LORA_TX=${LORA#*,}
+		[[ "$COUNTRY" =~ ^[A-Z]{2}$ ]] || die "$ROLE $PROFILE: lora= needs the country first (COUNTRY in local.conf)"
+		LORA_CH=$(lora_channel "$LORA_USE" "$COUNTRY")
+		[ -n "$LORA_CH" ] || die "$ROLE $PROFILE: lora.txt has no LoRa channel for $COUNTRY. Check your country's law, then add a line there"
+		read -r _ _ _ _ LORA_ERP _ <<<"$LORA_CH"
+		echo "$ROLE $PROFILE: LoRa $LORA_USE at $LORA_TX dBm on the board. $COUNTRY's limit is $LORA_ERP dBm ERP: an antenna of $((LORA_ERP + 2 - LORA_TX)) dBi at most (ERP = power + antenna gain - cable loss - 2.15)" >&2
+	fi
 	NAMEROLE=${ROLE//+/-}            # tree+feeder -> tree-feeder: in the unit's name and the image's
 	WITH_UI=0 NAME="sparrows-$NAMEROLE"
 
@@ -617,11 +688,14 @@ line_setup() {
 	KEYS=''
 	if has "$USE5" flyway; then KEYS="$KEYS flyway.key"; fi
 	if has "$USE2" flyway; then KEYS="$KEYS hedge.key"; fi
+	if [ "$LORA_USE" = flyway ]; then KEYS="$KEYS lora.key"; fi
 	[ "${LAYER_ONLY:-0}" = 0 ] || KEYS=''
 	for KEYF in $KEYS; do
-		[ -s "$HERE/secrets/$KEYF" ] || die "$ROLE $PROFILE: put the SAE passphrase in secrets/$KEYF first"
+		[ -s "$HERE/secrets/$KEYF" ] || die "$ROLE $PROFILE: put the key in secrets/$KEYF first"
 		radio_key_ok "$HERE/secrets/$KEYF" || \
 			die "secrets/$KEYF must be one line of 8 to 63 printable ASCII characters (no accents)"
+		[ "$KEYF" != lora.key ] || lora_key_ok "$HERE/secrets/$KEYF" || \
+			die "secrets/lora.key must be one line of 8 to 63 letters and digits only (it goes in Reticulum's config)"
 	done
 
 	# --- What Reticulum and the nest need beyond OpenWrt (tree/role.conf, nest/role.conf) ---
@@ -641,7 +715,7 @@ line_setup() {
 	if [ "$NEST" = 1 ]; then PACKAGES=$(printf '%s\n' $BASE | grep -v -x -e -dnsmasq -e -odhcpd-ipv6only | tr '\n' ' '); fi
 	if has "$USE2 $USE5" flyway; then PACKAGES="$PACKAGES $PKG_flyway"; fi
 	if has "$USE2 $USE5" join; then PACKAGES="$PACKAGES $PKG_join"; fi
-	if [ "$RNS" = 1 ]; then PACKAGES="$PACKAGES $PKG_reticulum"; fi
+	if [ "$RNS" = 1 ]; then PACKAGES="$PACKAGES $PKG_reticulum $PKG_lora"; fi
 	if [ "$LOCKED_HOME" = 1 ]; then PACKAGES="$PACKAGES $PKG_home"; fi
 	PACKAGES="$PACKAGES $PKG_nest $PKG_layer $DEV_PACKAGES"
 	[ "$WITH_UI" = 0 ] || PACKAGES="$PACKAGES $PKG_ui"
@@ -659,7 +733,7 @@ line_setup() {
 # The Sparrows files of a line, into the folder $1: the common base, what the uses need, the settings,
 # the keys. A layer carries the part of them sparrows-layer allows (never a key, never a secret)
 sparrows_files() {
-	local F=$1 KEYF D
+	local F=$1 KEYF D A B C X W
 	rm -rf "$F"
 	cp -a "$HERE/common/files" "$F"
 	cp -a "$HERE/station/files/." "$F/"
@@ -685,6 +759,12 @@ sparrows_files() {
 	[ -z "$MACDEV" ] || printf "MACDEV='%s'\n" "$MACDEV" >> "$F/etc/sparrows/station"
 	[ -z "$CH2" ] || printf "CH2='%s'\n" "$CH2" >> "$F/etc/sparrows/station"
 	[ "$LOCKED_HOME" = 0 ] || printf "HOME_START_MB='%s'\n" "$HOME_START_MB" >> "$F/etc/sparrows/station"
+	# The LoRa board's use and channel: /usr/sbin/sparrows-lora writes Reticulum's block from them
+	if [ -n "$LORA_USE" ]; then
+		read -r D A B C X W <<<"$LORA_CH"
+		printf "LORA='%s'\nLORA_TX='%s'\nLORA_FREQ='%s'\nLORA_BW='%s'\nLORA_SF='%s'\nLORA_CR='%s'\nLORA_AIRTIME='%s'\n" \
+			"$LORA_USE" "$LORA_TX" "$D" "$A" "$B" "$C" "$W" >> "$F/etc/sparrows/station"
+	fi
 	# The approvers of the locked /home: their public keys only, never a name or a note
 	if [ "${LAYER_ONLY:-0}" = 0 ] && [ "$LOCKED_HOME" = 1 ] && [ -f "$HERE/keys/approvers.txt" ]; then
 		approver_keys > "$F/etc/sparrows/approvers" || die "keys/approvers.txt: fix it first"
@@ -1410,7 +1490,7 @@ if not lst:
 # Find a device in OpenWrt's list (or, without it, in the Image Builder of a target), then add it to
 # profiles.txt
 add_device() {
-	local TARGET WORD FOUND N PROFILE R RS TX2 TX5 UIOK LINE WHY NEW='' SPEC='' MAP i LIST T P D K SEE
+	local TARGET WORD FOUND N PROFILE R RS TX2 TX5 UIOK LINE WHY NEW='' SPEC='' MAP i LIST T P D K SEE CL LU LX
 	echo
 	WORD=$(ask "Part of the model name, e.g. cpe510, eap225, pi zero 2 w (several words: all must match): ")
 	[ -n "$WORD" ] || { echo "Nothing added."; return; }
@@ -1467,6 +1547,17 @@ add_device() {
 	case "$(ask "At least 16 MB of flash and 128 MB of RAM (web interface allowed)? [y/N] ")" in
 		[yY]*) UIOK=ui ;; *) UIOK=- ;;
 	esac
+	# A LoRa board (RNode firmware) in its USB port, on a unit that runs Reticulum (a tree or a nest)
+	IFS='|' read -r _ _ CL <<<"$(can "$PROFILE")"
+	if [ -n "$CL" ]; then
+		echo "This device has a USB port for a LoRa board (RNode firmware), on a unit that runs Reticulum."
+		LU=$(ask "LoRa board: village (pocket radios), flyway (link to other villages), or Enter for none: ")
+		if [ -n "$LU" ]; then
+			echo "Power at the board = the legal ERP + 2.15 - antenna gain + cable loss, 22 at most. In the EU: 27 dBm ERP."
+			LX=$(ask "Power at the board in dBm (Enter = 17, fine with an antenna up to 12 dBi in the EU): ")
+			SPEC="${SPEC:+$SPEC }lora=$LU${LX:+,$LX}"
+		fi
+	fi
 
 	for R in $RS; do
 		WHY=$(bad_line "$R" "$TARGET" "$PROFILE" "$TX2" "$TX5" "$UIOK" "$SPEC")
@@ -1502,7 +1593,7 @@ ib_has_profile() { ( cd "$BUILD/$(ib_name "$1")" && make info 2>/dev/null | grep
 # One line of profiles.txt, in columns
 profile_line() {
 	local LINE
-	LINE=$(printf '%-9s %-15s %-26s %-4s %-4s %-3s %s' "$@")
+	LINE=$(printf '%-9s %-15s %-26s %-4s %-4s %-3s %s' "$1" "$2" "$3" "$4" "$5" "$6" "${*:7}")
 	echo "${LINE%"${LINE##*[![:space:]]}"}"
 }
 
@@ -1515,10 +1606,10 @@ append_lines() {
 # One device line, checked and added without questions (./build.sh add, and the builder page). The
 # target's Image Builder is fetched first, to check that OpenWrt has this profile in this release
 add_line() {
-	local R=${1:-} TARGET=${2:-} PROFILE=${3:-} TX2=${4:-} TX5=${5:-} UIOK=${6:-} SPEC=${7:-} WHY MAP
-	[ "$#" -ge 6 ] || die "Usage: ./build.sh add <role> <target> <profile> <tx2> <tx5> <ui|-> [uses=...]
+	local R=${1:-} TARGET=${2:-} PROFILE=${3:-} TX2=${4:-} TX5=${5:-} UIOK=${6:-} SPEC="${*:7}" WHY MAP
+	[ "$#" -ge 6 ] || die "Usage: ./build.sh add <role> <target> <profile> <tx2> <tx5> <ui|-> [uses=...] [lora=village|flyway[,dBm]]
   e.g. ./build.sh add feeder ath79/generic tplink_eap225-outdoor-v3 17 23 ui   (./build.sh find gives target and profile)"
-	WHY=$(bad_line "$R" "$TARGET" "$PROFILE" "$TX2" "$TX5" "$UIOK" "$SPEC" "${8:-}")
+	WHY=$(bad_line "$R" "$TARGET" "$PROFILE" "$TX2" "$TX5" "$UIOK" "$SPEC")
 	[ -z "$WHY" ] || die "Not added: $WHY."
 	if in_profiles "$R" "$PROFILE"; then echo "$R $PROFILE is already in profiles.txt: left as it is."; return 0; fi
 	get_ib "$TARGET" || die "Not added: no OpenWrt $VER Image Builder for $TARGET."
@@ -1542,7 +1633,7 @@ menu() {
 		echo "Sparrows images, OpenWrt $VER, web interface $( [ "$UI" = 1 ] && echo ON || echo off ). Devices in profiles.txt:"
 		for i in "${!LINES[@]}"; do
 			read -r R _ P X2 X5 U S <<<"${LINES[$i]}"
-			[ "${U:--}" = ui ] && U=' +web' || U=''
+			[ "${U:--}" = ui ] && U=' +web' || U=''   # S: what follows ui, uses= and lora= together
 			if MAP=$(uses_of "$R" "$P" "$X2" "$X5" "${S:-}"); then MAP=$(uses_short "$MAP"); else MAP="CAN'T BUILD: $MAP"; fi
 			printf '  %2d) %-11s %-26s %s%s\n' $((i + 1)) "$R" "$P" "$MAP" "$U"
 		done
@@ -2083,7 +2174,7 @@ api() {
 # Everything the page shows: the release, the country, the keys, the tools, each line of profiles.txt
 # with what its interfaces do (or why it can't be built), and the images of the newest version
 api_state() {
-	local N=0 R T P X2 X5 U S REST WHY MAP PORTS U2 U5 RNS NEST NEED LOCK F K V A C MISSING=''
+	local N=0 R T P X2 X5 U S REST WHY MAP PORTS U2 U5 RNS NEST LORA NEED LOCK F K V A C MISSING=''
 	printf 'version\t%s\n' "$VERSION"
 	printf 'openwrt\t%s\n' "$VER"
 	printf 'country\t%s\n' "$COUNTRY"
@@ -2091,9 +2182,9 @@ api_state() {
 	printf 'dir\t%s\n' "$HERE"
 	N=$({ cat "$HERE"/keys/*.pub 2>/dev/null || true; } | awk 'NF >= 2 && $1 ~ /^(ssh-|ecdsa-|sk-)/' | wc -l)
 	printf 'adminkeys\t%s\n' "$N"
-	for K in flyway hedge; do
+	for K in flyway hedge lora; do
 		F="$HERE/secrets/$K.key"
-		if [ ! -e "$F" ]; then V=missing; elif radio_key_ok "$F"; then V=ok; else V=bad; fi
+		if [ ! -e "$F" ]; then V=missing; elif radio_key_ok "$F" && { [ "$K" != lora ] || lora_key_ok "$F"; }; then V=ok; else V=bad; fi
 		printf 'key\t%s\t%s\n' "$K" "$V"
 	done
 	if [ ! -f "$HERE/keys/approvers.txt" ]; then V=missing
@@ -2119,14 +2210,17 @@ api_state() {
 		N=$((N + 1))
 		WHY=$(bad_line "$R" "$T" "$P" "$X2" "$X5" "${U:--}" "${S:-}" "${REST:-}")
 		if [ -n "$WHY" ]; then
+			S=$(extra_uses "${S:-} ${REST:-}")
 			printf 'line\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\tbad\t%s\n' "$N" "$R" "$T" "$P" "$X2" "$X5" "${U:--}" "${S:--}" "$WHY"
 			continue
 		fi
-		MAP=$(uses_of "$R" "$P" "$X2" "$X5" "${S:-}")
-		IFS='|' read -r PORTS U2 U5 RNS NEST <<<"$MAP"
+		MAP=$(uses_of "$R" "$P" "$X2" "$X5" "${S:-} ${REST:-}")
+		IFS='|' read -r PORTS U2 U5 RNS NEST LORA <<<"$MAP"
 		NEED=''
 		if has "$U5" flyway; then NEED="$NEED flyway"; fi
 		if has "$U2" flyway; then NEED="$NEED hedge"; fi
+		case "$LORA" in flyway,*) NEED="$NEED lora" ;; esac
+		S=$(extra_uses "${S:-} ${REST:-}")
 		LOCK=0
 		if [ "$RNS" = 1 ] && grep -q '^HOME_START_MB=' "$HERE/devices/$P/device.conf" 2>/dev/null; then LOCK=1; fi
 		NEED=${NEED# }
@@ -2148,7 +2242,7 @@ api_check() {
 	local WHY MAP
 	WHY=$(bad_line "$@")
 	if [ -n "$WHY" ]; then printf 'bad\t%s\n' "$WHY"; return 0; fi
-	MAP=$(uses_of "$1" "$3" "$4" "$5" "${7:-}")
+	MAP=$(uses_of "$1" "$3" "$4" "$5" "${*:7}")
 	printf 'ok\t%s\n' "$MAP"
 	if in_profiles "$1" "$3"; then echo exists; fi
 }
@@ -2158,7 +2252,7 @@ api_check() {
 # their link until they are updated with the new one
 api_set_key() {
 	local K=${1:-} HOW=${2:-} F V
-	case "$K" in flyway|hedge) ;; *) die "set-key: flyway or hedge" ;; esac
+	case "$K" in flyway|hedge|lora) ;; *) die "set-key: flyway, hedge or lora" ;; esac
 	F="$HERE/secrets/$K.key"
 	[ ! -e "$F" ] || [ "${3:-}" = replace ] || die "exists: secrets/$K.key is already there, not replaced"
 	case "$HOW" in
@@ -2168,6 +2262,7 @@ api_set_key() {
 	esac
 	( umask 077; mkdir -p "$HERE/secrets"; printf '%s\n' "$V" > "$F.part" )
 	radio_key_ok "$F.part" || { rm -f "$F.part"; die "bad-key: one line of 8 to 63 printable ASCII characters (no accents)"; }
+	[ "$K" != lora ] || lora_key_ok "$F.part" || { rm -f "$F.part"; die "bad-key: 8 to 63 letters and digits only"; }
 	mv "$F.part" "$F"
 	chmod -R go-rwx "$HERE/secrets" 2>/dev/null || true
 	echo "secrets/$K.key"
@@ -2234,7 +2329,7 @@ api_make_ssh_key() {
 # code: need-<role> when this device's radios can't do that role (or that part of R), target, other
 api_roles() {
 	local T=${1:-} P=${2:-} R D2=17 D5=23 X2 X5 U UIOK=- L N WHY FIRST MAP C2 C5 NEED LOCK U2 U5 RNS i
-	local CODE PART CANT=
+	local CODE PART CANT='' CL LR
 	[[ "$T" =~ ^[a-z0-9_-]+/[a-z0-9_-]+$ ]] || die "target: not name/subtarget"
 	[[ "$P" =~ ^[A-Za-z0-9_][A-Za-z0-9_.,-]*$ ]] || die "profile: not a profile name"
 	IFS='|' read -r _ _ _ C2 C5 <<<"$(device_info "$P")"
@@ -2242,10 +2337,12 @@ api_roles() {
 	[ -n "$C5" ] || D5=-
 	L=$(profiles | awk -v p="$P" '$3 == p { print $4, $5, ($6 == "" ? "-" : $6); exit }')
 	[ -z "$L" ] || read -r D2 D5 UIOK <<<"$L"
-	printf 'device\t%s\t%s\t%s\n' "$D2" "$D5" "$UIOK"
+	IFS='|' read -r _ _ CL <<<"$(can "$P")"
+	printf 'device\t%s\t%s\t%s\t%s\n' "$D2" "$D5" "$UIOK" "${CL:--}"
 	for R in perch feeder hedge tree nest tree+feeder nest+feeder; do
-		L=$(profiles | awk -v r="$R" -v p="$P" '$1 == r && $3 == p && NF < 7 { print NR, $4, $5, ($6 == "" ? "-" : $6); exit }')
-		if [ -n "$L" ]; then read -r N X2 X5 U <<<"$L"; else N=- X2=$D2 X5=$D5 U=$UIOK; fi
+		L=$(profiles | awk -v r="$R" -v p="$P" '$1 == r && $3 == p && $7 !~ /^uses=/ {
+			print NR, $4, $5, ($6 == "" ? "-" : $6), ($7 ~ /^lora=/ ? substr($7, 6) : "-"); exit }')
+		if [ -n "$L" ]; then read -r N X2 X5 U LR <<<"$L"; else N=- X2=$D2 X5=$D5 U=$UIOK LR=-; fi
 		WHY=$(bad_line "$R" "$T" "$P" "$X2" "$X5" "$U"); FIRST=$WHY
 		for i in 1 2; do
 			{ [ -n "$WHY" ] && [ "$N" = - ]; } || break
@@ -2280,7 +2377,7 @@ api_roles() {
 		NEED=${NEED# }
 		LOCK=0
 		if [ "$RNS" = 1 ] && grep -q '^HOME_START_MB=' "$HERE/devices/$P/device.conf" 2>/dev/null; then LOCK=1; fi
-		printf 'role\t%s\tok\t%s\t%s\t%s\t%s\t%s\t%s\n' "$R" "$X2" "$X5" "$MAP" "${NEED:--}" "$LOCK" "$N"
+		printf 'role\t%s\tok\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$R" "$X2" "$X5" "$MAP" "${NEED:--}" "$LOCK" "$N" "$LR"
 	done
 }
 
@@ -2288,7 +2385,7 @@ api_roles() {
 # feeder: an open Wi-Fi; tree: Reticulum; nest: the nest's services
 role_kept() {
 	local PART U2 U5 RNS NEST
-	IFS='|' read -r _ U2 U5 RNS NEST <<<"$2"
+	IFS='|' read -r _ U2 U5 RNS NEST _ <<<"$2"
 	for PART in ${1//+/ }; do
 		case "$PART" in
 			perch)  has "$U5" flyway || return 1 ;;
@@ -2302,13 +2399,18 @@ role_kept() {
 
 # The radio power of a line of profiles.txt (role and profile), checked as the build checks it. The
 # rest of the file is kept as it is, comments included. Power is the village's choice: its country's
-# limit minus the antenna's gain
+# limit minus the antenna's gain. $5, when given: its LoRa board, <use>,<dBm> (lora=), or - for none
 api_set_power() {
-	local R=${1:-} P=${2:-} X2=${3:-} X5=${4:-} L T U S WHY LN BODY C COLS DONE=0 OUTF="$HERE/profiles.txt.part"
+	local R=${1:-} P=${2:-} X2=${3:-} X5=${4:-} NL=${5:-} L LL T U S WHY LN BODY C COLS DONE=0 OUTF="$HERE/profiles.txt.part"
 	L=$(profiles | awk -v r="$R" -v p="$P" '$1 == r && $3 == p { print; exit }')
 	[ -n "$L" ] || die "no-line: $R on $P is not in profiles.txt"
-	read -r _ T _ _ _ U S _ <<<"$L"
-	WHY=$(bad_line "$R" "$T" "$P" "$X2" "$X5" "${U:--}" "${S:-}")
+	read -r _ T _ _ _ U S <<<"$L"
+	# The columns after ui: uses= as it is; lora= as it is, or the one given (- = none)
+	LL=$(extra_lora "${S:-}")
+	S=$(extra_uses "${S:-}")
+	case "$NL" in '') ;; -) LL='' ;; *) LL=$NL ;; esac
+	[ -z "$LL" ] || S="${S:+$S }lora=$LL"
+	WHY=$(bad_line "$R" "$T" "$P" "$X2" "$X5" "${U:--}" "$S")
 	[ -z "$WHY" ] || die "bad-line: $WHY"
 	: > "$OUTF"
 	while IFS= read -r LN || [ -n "$LN" ]; do
@@ -2317,13 +2419,13 @@ api_set_power() {
 		read -r -a COLS <<<"$BODY" || true
 		if [ "$DONE" = 0 ] && [ "${#COLS[@]}" -ge 5 ] && [ "${COLS[0]}" = "$R" ] && [ "${COLS[2]}" = "$P" ]; then
 			COLS[3]=$X2 COLS[4]=$X5
-			LN="$(profile_line "${COLS[@]}")${C:+ $C}"
+			LN="$(profile_line "${COLS[0]}" "${COLS[1]}" "${COLS[2]}" "$X2" "$X5" "${COLS[5]:--}" "$S")${C:+ $C}"
 			DONE=1
 		fi
 		printf '%s\n' "$LN" >> "$OUTF"
 	done < "$HERE/profiles.txt"
 	mv "$OUTF" "$HERE/profiles.txt"
-	echo "$X2 $X5"
+	echo "$X2 $X5${NL:+ $NL}"
 }
 
 # ---- approvers: keys/approvers.txt, one approver line each, then # and a note that stays on this computer
@@ -2519,7 +2621,7 @@ echo "OpenWrt $VER. To build, and what each interface will do:"
 while IFS= read -r LINE; do
 	read -r ROLE TARGET PROFILE TX2 TX5 UIOK SPEC <<<"$LINE"
 	W=''; [ "$UI" = 1 ] && [ "${UIOK:--}" = ui ] && W='  + web interface'
-	printf '  %2s) %s\n' "$(line_number "$LINE")" "$ROLE on $PROFILE ($TARGET)${SPEC:+, manual}$W"
+	printf '  %2s) %s\n' "$(line_number "$LINE")" "$ROLE on $PROFILE ($TARGET)$( [ -z "$(extra_uses "${SPEC:-}")" ] || echo ', manual')$W"
 	uses_long "$(uses_of "$ROLE" "$PROFILE" "$TX2" "$TX5" "${SPEC:-}")"
 	C=$(covered_by "$PROFILE")
 	if [ -n "$C" ]; then

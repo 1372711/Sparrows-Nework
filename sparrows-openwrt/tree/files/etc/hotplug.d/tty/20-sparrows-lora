@@ -1,0 +1,11 @@
+#!/bin/sh
+# Sparrows-Network: a USB serial port came or went, maybe a LoRa board (RNode firmware). sparrows-lora
+# asks it, and on a unit built with a LoRa use links it for rnsd. procd calls this for ttyACM and ttyUSB
+# ports as they come; a port already there at boot is found by /etc/init.d/rnsd instead (OpenWrt runs no
+# hotplug script for what is plugged in before it starts). Status: NOT YET TESTED on a unit.
+case "$DEVNAME" in ttyACM[0-9]*|ttyUSB[0-9]*) ;; *) exit 0 ;; esac
+[ -x /usr/sbin/sparrows-lora ] || exit 0
+case "$ACTION" in
+	add)    /usr/sbin/sparrows-lora scan ;;
+	remove) /usr/sbin/sparrows-lora gone "/dev/$DEVNAME" ;;
+esac

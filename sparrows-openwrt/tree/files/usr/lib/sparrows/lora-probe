@@ -1,0 +1,85 @@
+#!/usr/bin/python3
+# Sparrows-Network: is the board on this USB serial port an RNode (LoRa with Reticulum's firmware)?
+# It asks the way Reticulum's RNode interface does at start (KISS: detect, firmware version, platform)
+# and changes nothing on the board. An RNode: prints "firmware 1.82, ESP32" and exits 0. Anything else
+# (a GPS, a console cable, an Arduino): exits 1. Opening the port may restart an ESP32 board, as
+# Reticulum's own start does.
+# Usage: lora-probe /dev/ttyACM0     (run as root by /usr/sbin/sparrows-lora)
+# Status: tested 2026-12-19 against a fake RNode on a pseudo-terminal only, NOT YET on a real board.
+import sys
+import time
+
+try:
+    import serial
+except ImportError:
+    print("python3-pyserial is missing", file=sys.stderr)
+    sys.exit(2)
+
+FEND, FESC, TFEND, TFESC = 0xC0, 0xDB, 0xDC, 0xDD
+CMD_DETECT, DETECT_REQ, DETECT_RESP = 0x08, 0x73, 0x46
+CMD_FW_VERSION, CMD_PLATFORM, CMD_MCU = 0x50, 0x48, 0x49
+PLATFORMS = {0x90: "AVR", 0x80: "ESP32", 0x70: "nRF52"}
+# The same bytes as RNS.Interfaces.RNodeInterface.detect()
+ASK = bytes([FEND, CMD_DETECT, DETECT_REQ, FEND, CMD_FW_VERSION, 0x00, FEND, CMD_PLATFORM, 0x00,
+             FEND, CMD_MCU, 0x00, FEND])
+
+
+def frames(data):
+    """The KISS frames in what came back: each one a command byte, then its data"""
+    out, cur, esc = [], bytearray(), False
+    for b in data:
+        if b == FEND:
+            if cur:
+                out.append(bytes(cur))
+            cur, esc = bytearray(), False
+        elif esc:
+            cur.append(FEND if b == TFEND else FESC if b == TFESC else b)
+            esc = False
+        elif b == FESC:
+            esc = True
+        else:
+            cur.append(b)
+    return out
+
+
+def main():
+    if len(sys.argv) != 2:
+        print("Usage: lora-probe /dev/ttyACM0", file=sys.stderr)
+        return 2
+    try:
+        port = serial.Serial(port=sys.argv[1], baudrate=115200, timeout=0, xonxoff=False,
+                             rtscts=False, dsrdtr=False)
+    except Exception:
+        return 1
+    seen, version, platform = bytearray(), None, None
+    try:
+        time.sleep(2.0)                   # what Reticulum waits after opening: a board that restarts
+        port.reset_input_buffer()         # what it said while starting is not an answer
+        port.write(ASK)
+        end = time.time() + 1.5
+        while time.time() < end:
+            seen += port.read(512)
+            found = frames(seen)
+            if bytes([CMD_DETECT, DETECT_RESP]) in found and version and platform:
+                break
+            for f in found:
+                if f[0] == CMD_FW_VERSION and len(f) >= 3:
+                    version = "%d.%02d" % (f[1], f[2])
+                elif f[0] == CMD_PLATFORM and len(f) >= 2:
+                    platform = PLATFORMS.get(f[1], "platform 0x%02x" % f[1])
+            time.sleep(0.05)
+    except Exception:
+        return 1
+    finally:
+        try:
+            port.close()
+        except Exception:
+            pass
+    if bytes([CMD_DETECT, DETECT_RESP]) not in frames(seen):
+        return 1
+    print("firmware %s, %s" % (version or "?", platform or "?"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,182 @@
+#!/bin/sh
+# sparrows-lora: a LoRa board (RNode firmware) in a USB port, for Reticulum. Sparrows Tao, "LoRa".
+#   sparrows-lora status        what this unit was built for, the board it uses, Reticulum's interface
+#   sparrows-lora scan [boot]   (root) look for an RNode among the USB serial ports. On a unit built with
+#                               a LoRa use (LORA in /etc/sparrows/station), the first one found is linked
+#                               for rnsd (/var/run/sparrows/lora) and its interface written at the end of
+#                               /etc/reticulum/config. Without a LoRa use, the board stays off the air and
+#                               the log says so. Run by /etc/init.d/rnsd before rnsd starts ("boot"), and
+#                               by the hotplug when a port comes: then rnsd restarts if the config changed
+#   sparrows-lora gone <port>   (root, the hotplug) a port went away
+# One board per unit for now; a board on a unit built without lora= is logged, never used (decided
+# 2026-12-19). Unplugged and plugged back: rnsd tries the port again every 5 s by itself, no restart.
+# Status: NOT YET TESTED on a unit. Tested 2026-12-19 on a laptop, with a fake RNode on a pseudo-terminal.
+
+R=${SPARROWS_LORA_ROOT:-}                  # tests only: a folder that stands for /
+OWNER=${SPARROWS_LORA_OWNER:-rns}          # rnsd's user: the port must be its own to open
+STATION=$R/etc/sparrows/station
+CONF=$R/etc/reticulum/config
+KEY=$R/etc/sparrows/lora.key
+RUN=$R/var/run/sparrows
+LINK=$RUN/lora                             # the board in use: port = /var/run/sparrows/lora in the config
+NOT=$RUN/lora.not                          # ports that are no RNode: not asked again until they come back
+PROBE=${SPARROWS_LORA_PROBE:-/usr/lib/sparrows/lora-probe}
+BEGIN='  # --- Sparrows LoRa: written by sparrows-lora from /etc/sparrows/station, at each start of rnsd ---'
+END='  # --- end of Sparrows LoRa ---'
+
+log() {
+	if [ -n "$R" ]; then echo "sparrows-lora: $*" >&2; else logger -t sparrows-lora "$*"; fi
+}
+
+# What the image says (build.sh, from lora.txt and the country). Checked when read: anything else = no LoRa
+LORA='' LORA_TX='' LORA_FREQ='' LORA_BW='' LORA_SF='' LORA_CR='' LORA_AIRTIME=''
+# shellcheck source=/dev/null
+[ ! -f "$STATION" ] || . "$STATION"
+valid() {
+	local V
+	case "$LORA" in village|flyway) ;; *) return 1 ;; esac
+	case "$LORA_AIRTIME" in [0-9]*/[0-9]*) ;; *) return 1 ;; esac
+	for V in "$LORA_TX" "$LORA_FREQ" "$LORA_BW" "$LORA_SF" "$LORA_CR" "${LORA_AIRTIME%/*}" "${LORA_AIRTIME#*/}"; do
+		case "$V" in ''|*[!0-9]*) return 1 ;; esac
+	done
+	[ "$LORA_TX" -le 22 ]
+}
+if [ -n "$LORA" ] && ! valid; then
+	log "the LoRa values in /etc/sparrows/station are not valid: LoRa stays off"
+	LORA=''
+fi
+
+# The villages' key of a LoRa flyway: letters and digits, 8 to 63 (a # or a quote would cut it in the config)
+key_ok() {
+	local K
+	K=$(head -n 1 "$KEY" 2>/dev/null)
+	case "$K" in *[!A-Za-z0-9]*|'') return 1 ;; esac
+	[ "${#K}" -ge 8 ] && [ "${#K}" -le 63 ]
+}
+
+# Reticulum's interface for this unit's use
+block() {
+	printf '%s\n' "$BEGIN" \
+		'  [[Sparrows LoRa]]' \
+		'    type = RNodeInterface' \
+		'    enabled = yes' \
+		"    port = ${LINK#"$R"}" \
+		"    frequency = $LORA_FREQ" \
+		"    bandwidth = $LORA_BW" \
+		"    spreadingfactor = $LORA_SF" \
+		"    codingrate = $LORA_CR" \
+		"    txpower = $LORA_TX" \
+		"    airtime_limit_long = ${LORA_AIRTIME%/*}" \
+		"    airtime_limit_short = ${LORA_AIRTIME#*/}"
+	# A flyway: the interface access code, so packets without the villages' key are dropped
+	[ "$LORA" != flyway ] || printf '    network_name = sparrows-lora-flyway\n    passphrase = %s\n' "$(head -n 1 "$KEY")"
+	printf '%s\n' "$END"
+}
+
+# Two files the same? (cmp where the image has it, else their md5)
+same() {
+	if command -v cmp >/dev/null 2>&1; then cmp -s "$1" "$2"
+	else [ "$(md5sum < "$1")" = "$(md5sum < "$2")" ]; fi
+}
+
+# The config with the block $1 at its end (or none). Written only when it changes; returns 1 if it didn't
+set_block() {
+	local T="$CONF.sparrows-lora"
+	awk -v b="$BEGIN" -v e="$END" '$0 == b { skip = 1 } !skip { print } $0 == e { skip = 0 }' "$CONF" > "$T" \
+		|| { rm -f "$T"; return 1; }
+	[ -z "$1" ] || printf '%s\n' "$1" >> "$T"
+	if same "$T" "$CONF"; then rm -f "$T"; return 1; fi
+	chown "$OWNER:$OWNER" "$T" 2>/dev/null
+	chmod 600 "$T"                         # a flyway's key is in it: rnsd's user only
+	mv -f "$T" "$CONF"
+}
+
+scan() {
+	local MODE="${1:-plug}" USED D INFO RC B CHANGED=0
+	[ -f "$CONF" ] || return 0
+	id "$OWNER" >/dev/null 2>&1 || return 0   # the first boot makes rnsd's user; rnsd's start scans then
+	mkdir -p "$RUN"
+	exec 9>"$RUN/lora.lock"
+	flock 9
+	USED=$(readlink "$LINK" 2>/dev/null)
+	[ -c "$USED" ] || USED=''                 # its port went away: the board may come back on another one
+	for D in "$R"/dev/ttyACM* "$R"/dev/ttyUSB*; do
+		[ -c "$D" ] || continue
+		if [ "$D" = "$USED" ]; then
+			chown "$OWNER" "$D" && chmod 600 "$D"   # plugged back on the same name: a new port, root's again
+			continue
+		fi
+		! grep -qxF "$D" "$NOT" 2>/dev/null || continue
+		INFO=$(/usr/bin/python3 "$PROBE" "$D" 2>/dev/null); RC=$?
+		case "$RC" in
+			0)  if [ -z "$LORA" ]; then
+					log "an RNode board on ${D#"$R"} ($INFO), but this unit was built without a LoRa use: it stays off the air. To use it: lora= on this unit's line of profiles.txt, then a new image (Sparrows Tao, LoRa)"
+				elif [ -n "$USED" ]; then
+					log "a second RNode board on ${D#"$R"} ($INFO): one board per unit for now, this one stays off the air"
+				else
+					chown "$OWNER" "$D" && chmod 600 "$D"
+					ln -sfn "$D" "$LINK"
+					USED=$D
+					log "LoRa board on ${D#"$R"} ($INFO): $LORA, $LORA_FREQ Hz, $LORA_BW Hz wide, SF$LORA_SF, $LORA_TX dBm"
+				fi ;;
+			1)  echo "$D" >> "$NOT" ;;          # not an RNode: a GPS, a console cable...
+			*)  log "could not ask the board on ${D#"$R"} (lora-probe ended with $RC: python3-pyserial missing?)" ;;
+		esac
+	done
+	B=''
+	if [ -n "$LORA" ] && [ -n "$USED" ]; then
+		if [ "$LORA" = flyway ] && ! key_ok; then
+			log "LoRa flyway: no valid key in /etc/sparrows/lora.key (8 to 63 letters and digits): the board stays off the air"
+		else
+			B=$(block)
+		fi
+	fi
+	if set_block "$B"; then CHANGED=1; fi
+	flock -u 9
+	exec 9>&-
+	[ "$CHANGED" = 1 ] || return 0
+	if [ -n "$B" ]; then log "the LoRa interface is now in Reticulum's config"
+	else log "the LoRa interface is out of Reticulum's config: no board in use"; fi
+	# A board plugged while rnsd runs: rnsd restarts to take it. At its own start ("boot"), it starts next
+	if [ "$MODE" != boot ] && [ -z "$R" ] && /etc/init.d/rnsd running; then
+		log "rnsd restarts to take the LoRa interface"
+		/etc/init.d/rnsd restart
+		# The door (a locked /home) talks through rnsd, as in /etc/hotplug.d/iface/90-sparrows-rnsd
+		[ ! -x /etc/init.d/sparrows-door ] || ! /usr/sbin/sparrows-home locked || /etc/init.d/sparrows-door restart
+	fi
+}
+
+gone() {
+	local D="$1"
+	mkdir -p "$RUN"
+	exec 9>"$RUN/lora.lock"
+	flock 9
+	if [ -f "$NOT" ]; then grep -vxF "$D" "$NOT" > "$NOT.new"; mv -f "$NOT.new" "$NOT"; fi
+	if [ "$(readlink "$LINK" 2>/dev/null)" = "$D" ]; then
+		log "the LoRa board on ${D#"$R"} went away: rnsd tries the port again every 5 s. Plug it back in (a reboot without it takes LoRa out)"
+	fi
+	flock -u 9
+	exec 9>&-
+}
+
+status() {
+	local U
+	if [ -n "$LORA" ]; then
+		echo "Built for: LoRa $LORA, $LORA_FREQ Hz, $LORA_BW Hz wide, SF$LORA_SF, coding rate 4/$LORA_CR, $LORA_TX dBm at the board, airtime $LORA_AIRTIME %"
+	else
+		echo "Built for: no LoRa (lora= on this unit's line of profiles.txt, then a new image)"
+	fi
+	U=$(readlink "$LINK" 2>/dev/null)
+	if [ -z "$U" ]; then echo "Board: none in use"
+	elif [ -c "$U" ]; then echo "Board: ${U#"$R"}"
+	else echo "Board: ${U#"$R"}, unplugged (rnsd tries it again every 5 s)"; fi
+	if grep -qxF "$BEGIN" "$CONF" 2>/dev/null; then echo "Reticulum: the Sparrows LoRa interface is in its config (rns status shows it)"
+	else echo "Reticulum: no LoRa interface"; fi
+}
+
+case "${1:-}" in
+	scan)   scan "${2:-plug}" ;;
+	gone)   [ -n "${2:-}" ] || exit 1; gone "$2" ;;
+	status) status ;;
+	*)      sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 1 ;;
+esac

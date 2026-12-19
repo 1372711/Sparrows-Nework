@@ -283,6 +283,14 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-si
         </span>
         <span class="small muted" id="job-power-known" data-t="job-power-known" hidden></span>
       </div>
+      <div class="field" id="job-lora" hidden>
+        <span data-t="add-lora"></span>
+        <span class="small" data-th="add-lora-what"></span>
+        <span class="actions">
+          <select id="add-lora"></select>
+          <label>dBm <input type="text" id="add-loratx" class="short mono" inputmode="numeric"></label>
+        </span>
+      </div>
       <details id="job-more">
         <summary data-t="job-more"></summary>
         <label class="radio"><input type="checkbox" id="add-ui"><span><span data-t="add-ui"></span><span class="what" data-t="add-ui-what"></span></span></label>
@@ -449,11 +457,23 @@ var T = {
   save: ["Save", "Enregistrer", "Guardar"],
   saved: ["Saved.", "Enregistré.", "Guardado."],
   "radio-h": ["Radio keys", "Clés radio", "Claves de radio"],
-  "radio-what": ["Stations that link to each other by radio share a secret passphrase, so no stranger joins the links. Only two roles need one: a <strong>perch</strong> (the 5 GHz link between masts: the <em>flyway key</em>) and a <strong>hedge</strong> (the 2.4 GHz mesh between hedges: the <em>hedge key</em>).",
-                 "Les stations reliées entre elles par radio partagent une phrase de passe secrète : aucun inconnu ne rejoint les liens. Seuls deux rôles en ont besoin : un <strong>perchoir</strong> (le lien 5 GHz entre mâts : la <em>clé de voie</em>) et une <strong>haie</strong> (le maillage 2,4 GHz entre haies : la <em>clé des haies</em>).",
-                 "Las estaciones unidas entre sí por radio comparten una frase de paso secreta: ningún extraño entra en los enlaces. Solo dos papeles la necesitan: una <strong>percha</strong> (el enlace de 5 GHz entre mástiles: la <em>clave de ruta</em>) y un <strong>seto</strong> (la malla de 2,4 GHz entre setos: la <em>clave de los setos</em>)."],
+  "radio-what": ["Stations that link to each other by radio share a secret passphrase, so no stranger joins the links. Only two roles need one: a <strong>perch</strong> (the 5 GHz link between masts: the <em>flyway key</em>) and a <strong>hedge</strong> (the 2.4 GHz mesh between hedges: the <em>hedge key</em>). A LoRa flyway has its own, the <em>LoRa key</em>, the same in every village it links.",
+                 "Les stations reliées entre elles par radio partagent une phrase de passe secrète : aucun inconnu ne rejoint les liens. Seuls deux rôles en ont besoin : un <strong>perchoir</strong> (le lien 5 GHz entre mâts : la <em>clé de voie</em>) et une <strong>haie</strong> (le maillage 2,4 GHz entre haies : la <em>clé des haies</em>). Une voie LoRa a la sienne, la <em>clé LoRa</em>, la même dans chaque village qu'elle relie.",
+                 "Las estaciones unidas entre sí por radio comparten una frase de paso secreta: ningún extraño entra en los enlaces. Solo dos papeles la necesitan: una <strong>percha</strong> (el enlace de 5 GHz entre mástiles: la <em>clave de ruta</em>) y un <strong>seto</strong> (la malla de 2,4 GHz entre setos: la <em>clave de los setos</em>). Una ruta LoRa tiene la suya, la <em>clave LoRa</em>, la misma en cada pueblo que une."],
   "key-flyway": ["Flyway key (perches, 5 GHz)", "Clé de voie (perchoirs, 5 GHz)", "Clave de ruta (perchas, 5 GHz)"],
   "key-hedge": ["Hedge key (hedges, 2.4 GHz)", "Clé des haies (haies, 2,4 GHz)", "Clave de los setos (setos, 2,4 GHz)"],
+  "key-lora": ["LoRa key (LoRa links between villages)", "Clé LoRa (liens LoRa entre villages)", "Clave LoRa (enlaces LoRa entre pueblos)"],
+  "if-lora": ["LoRa", "LoRa", "LoRa"],
+  "u-lora-village": ["village: the channel of the pocket radios, joined to the village", "village : le canal des radios de poche, relié au village", "pueblo: el canal de las radios de bolsillo, unido al pueblo"],
+  "u-lora-flyway": ["flyway: a LoRa link to other villages", "voie : un lien LoRa vers d'autres villages", "ruta: un enlace LoRa hacia otros pueblos"],
+  "add-lora": ["LoRa board (in a USB port)", "Carte LoRa (dans un port USB)", "Placa LoRa (en un puerto USB)"],
+  "add-lora-what": ["A board with RNode firmware, on a unit that runs Reticulum (a tree or a nest). <strong>Village</strong>: the channel of the pocket radios. <strong>Flyway</strong>: a link to other villages; it needs the LoRa key (step 1). Power at the board = the legal ERP + 2.15 − the antenna's gain + cable loss, 22 at most. In the EU, 17 dBm is fine with an antenna up to 12 dBi. The channel comes from the country (<code>lora.txt</code>).",
+                    "Une carte avec le firmware RNode, sur un boîtier qui fait tourner Reticulum (un arbre ou un nid). <strong>Village</strong> : le canal des radios de poche. <strong>Voie</strong> : un lien vers d'autres villages ; il faut la clé LoRa (étape 1). Puissance sur la carte = la PAR légale + 2,15 − le gain de l'antenne + les pertes du câble, 22 au plus. Dans l'UE, 17 dBm convient avec une antenne jusqu'à 12 dBi. Le canal vient du pays (<code>lora.txt</code>).",
+                    "Una placa con el firmware RNode, en una unidad que usa Reticulum (un árbol o un nido). <strong>Pueblo</strong>: el canal de las radios de bolsillo. <strong>Ruta</strong>: un enlace hacia otros pueblos; necesita la clave LoRa (paso 1). Potencia en la placa = la PRA legal + 2,15 − la ganancia de la antena + las pérdidas del cable, 22 como mucho. En la UE, 17 dBm va bien con una antena de hasta 12 dBi. El canal viene del país (<code>lora.txt</code>)."],
+  "lora-none": ["none", "aucune", "ninguna"],
+  "lora-form": ["The LoRa power at the board is a whole number from 0 to 22 dBm.", "La puissance LoRa sur la carte est un nombre entier de 0 à 22 dBm.", "La potencia LoRa en la placa es un número entero de 0 a 22 dBm."],
+  "lora-village": ["village (pocket radios)", "village (radios de poche)", "pueblo (radios de bolsillo)"],
+  "lora-flyway": ["flyway (other villages)", "voie (autres villages)", "ruta (otros pueblos)"],
   "key-ok": ["Ready", "Prête", "Lista"],
   "key-missing": ["Not set", "Pas encore là", "Aún no está"],
   "key-bad": ["Not valid", "Pas valable", "No válida"],
@@ -885,6 +905,7 @@ function ifTable(x){
   row(t("b24"), x.u2.length ? x.u2.map(function(u){ return useText(u, "2"); }).join(" · ") : t("u-off"));
   row("5 GHz", x.u5.length ? x.u5.map(function(u){ return useText(u, "5"); }).join(" · ") : t("u-off"));
   row(t("services"), x.nest ? t("s-nest") : x.reticulum ? t("s-reticulum") : t("s-none"));
+  if (x.lora) row(t("if-lora"), t("u-lora-" + x.lora.use) + " · " + x.lora.tx + " dBm");
   return dl;
 }
 // A folder of the build tree, as the person's computer names it (in the container: the launcher says)
@@ -943,8 +964,9 @@ function renderReady(){
   // Radio keys
   var need = neededKeys();
   var box = clear($("radio-keys"));
-  ["flyway", "hedge"].forEach(function(k){
+  ["flyway", "hedge", "lora"].forEach(function(k){
     var v = (S.keys || {})[k] || "missing";
+    if (k === "lora" && v === "missing" && !need.lora) return;     // most villages have no LoRa flyway
     var head = el("h3", {}, [el("span", { text: t("key-" + k) }),
       pill(v === "ok" ? "ok" : v === "bad" ? "bad" : need[k] ? "todo" : "opt", t("key-" + v))]);
     var card = el("div", { "class": "card" }, [head, el("p", { "class": "small muted", text: need[k] ? t("key-needed") : t("key-notneeded") })]);
@@ -1016,7 +1038,8 @@ function tagsOf(l){
   return tags;
 }
 function powerText(x){
-  return t("power") + " " + t("b24") + " " + (x.tx2 === "-" ? t("u-off") : x.tx2 + " dBm") + " · 5 GHz " + (x.tx5 === "-" ? t("u-off") : x.tx5 + " dBm");
+  return t("power") + " " + t("b24") + " " + (x.tx2 === "-" ? t("u-off") : x.tx2 + " dBm") + " · 5 GHz " + (x.tx5 === "-" ? t("u-off") : x.tx5 + " dBm") +
+    (x.lora ? " · LoRa " + x.lora.tx + " dBm" : "");
 }
 function renderBasket(){
   var box = clear($("basket")), c = chosen();
@@ -1040,7 +1063,7 @@ function blockers(){
   var b = [], need = neededKeys();
   if (!S.adminkeys) b.push(t("need-admin"));
   if (!S.country) b.push(t("need-country"));
-  ["flyway", "hedge"].forEach(function(k){ if (need[k] && (S.keys || {})[k] !== "ok") b.push(tf("need-key", { k: t("key-" + k) })); });
+  ["flyway", "hedge", "lora"].forEach(function(k){ if (need[k] && (S.keys || {})[k] !== "ok") b.push(tf("need-key", { k: t("key-" + k) })); });
   if ((S.missing || []).length) b.push(t("need-tools"));
   return b;
 }
@@ -1340,6 +1363,24 @@ function renderJob(){
   if (bad) { $("job-cant").hidden = false; $("job-cant").querySelector("summary").textContent = tf("job-cant-h", { n: bad }); }
   if (dev.manual) fillManual();
 }
+// The LoRa field: shown for a unit that runs Reticulum on a device with a USB port for a board
+function loraShow(){
+  var canl = (dev.roles && dev.roles.canl) || [], r = dev.role ? roleOf(dev.role) : null;
+  var rns = dev.manual ? $("m-s").value !== "-" : !!(r && r.reticulum);
+  $("job-lora").hidden = !(canl.length && rns && (dev.role || dev.manual));
+}
+function loraFill(lora){
+  var s = clear($("add-lora")), canl = (dev.roles && dev.roles.canl) || [];
+  s.appendChild(el("option", { value: "", text: t("lora-none") }));
+  canl.forEach(function(u){ s.appendChild(el("option", { value: u, text: t("lora-" + u) })); });
+  var p = (lora || "").split(",");
+  s.value = canl.indexOf(p[0]) >= 0 ? p[0] : "";
+  $("add-loratx").value = p[1] || "17";
+}
+function loraValue(){
+  if ($("job-lora").hidden || !$("add-lora").value) return "";
+  return $("add-lora").value + "," + ($("add-loratx").value.trim() || "17");
+}
 // A role chosen (null: by hand): the powers it gets, then what it will do
 function choose(name){
   dev.manual = name === null;
@@ -1348,11 +1389,13 @@ function choose(name){
   $("add-tx2").value = r ? r.tx2 : dev.roles.tx2;
   $("add-tx5").value = r ? r.tx5 : dev.roles.tx5;
   $("add-ui").checked = !!dev.roles.ui;
+  loraFill(r ? r.lora : "");
   $("job-power-known").hidden = !(r && r.n);
   $("job-more").hidden = !!(r && r.n);              // a line already there keeps what it says of the device
   $("add-go-what").hidden = !!(r && r.n);
   jobMsg("");
   renderJob();
+  loraShow();
   check();
 }
 function fillManual(){
@@ -1371,7 +1414,7 @@ function fillManual(){
 function addLine(){
   if (!dev.pick || !(dev.role || dev.manual)) return null;
   var b = { target: dev.pick.target, profile: dev.pick.profile, tx2: $("add-tx2").value.trim(), tx5: $("add-tx5").value.trim(),
-            ui: $("add-ui").checked, ver: $("ver").value.trim() };
+            ui: $("add-ui").checked, ver: $("ver").value.trim(), lora: loraValue() };
   if (dev.manual) {
     b.role = $("m-name").value.trim();
     b.spec = "uses=" + [$("m-ports").value, $("m-u2").value, $("m-u5").value, $("m-s").value].join(",");
@@ -1385,12 +1428,18 @@ function addLine(){
 // What it will do with these powers, checked by build.sh as the build checks it
 function check(){
   clearTimeout(dev.timer);
+  loraShow();
   dev.timer = setTimeout(function(){
     var b = addLine(), box = clear($("add-preview"));
     $("add-go").disabled = true;
     box.hidden = true;
     dev.last = null;
     if (!b) return;
+    if (b.lora && !/^(village|flyway),([0-9]|1[0-9]|2[0-2])$/.test(b.lora)) {
+      box.hidden = false;
+      box.appendChild(el("p", {}, [el("strong", { text: t("add-cant") + " " }), t("lora-form")]));
+      return;
+    }
     call("/api/check", b).then(function(r){
       clear(box);
       box.hidden = false;
@@ -1401,6 +1450,7 @@ function check(){
         var x = { target: b.target, profile: b.profile, ui: b.ui, needs: [], home: false };
         var role = dev.manual ? null : roleOf(dev.role);
         if (role) { x.needs = role.needs; x.home = role.home; }
+        if (/^flyway/.test(b.lora || "") && x.needs.indexOf("lora") < 0) x.needs = x.needs.concat(["lora"]);
         box.appendChild(tagsOf(x));
         $("add-go").disabled = !!(JOB && JOB.running);
       } else {
@@ -1409,8 +1459,8 @@ function check(){
     });
   }, 250);
 }
-["add-tx2", "add-tx5", "m-name"].forEach(function(id){ $(id).addEventListener("input", check); });
-["add-ui", "m-ports", "m-u2", "m-u5", "m-s"].forEach(function(id){ $(id).addEventListener("change", check); });
+["add-tx2", "add-tx5", "add-loratx", "m-name"].forEach(function(id){ $(id).addEventListener("input", check); });
+["add-ui", "add-lora", "m-ports", "m-u2", "m-u5", "m-s"].forEach(function(id){ $(id).addEventListener("change", check); });
 
 // Into the stations to build: a line of profiles.txt already there (its power changed if asked), or a
 // new line, added by build.sh after it checked that OpenWrt can build it
@@ -1420,10 +1470,10 @@ $("add-go").addEventListener("click", function(){
   var role = dev.manual ? null : roleOf(dev.role);
   var done = function(){ toBasket(b.role, b.profile); jobMsg("job-added"); return refresh(); };
   if (role && role.n) {
-    if (b.tx2 === role.tx2 && b.tx5 === role.tx5) { done(); return; }
-    call("/api/set-power", { role: b.role, profile: b.profile, tx2: b.tx2, tx5: b.tx5 }).then(function(r){
+    if (b.tx2 === role.tx2 && b.tx5 === role.tx5 && (b.lora || "") === (role.lora || "")) { done(); return; }
+    call("/api/set-power", { role: b.role, profile: b.profile, tx2: b.tx2, tx5: b.tx5, lora: b.lora || "-" }).then(function(r){
       if (!r.ok) { jobMsg(refusal(r), true); return; }
-      role.tx2 = b.tx2; role.tx5 = b.tx5;
+      role.tx2 = b.tx2; role.tx5 = b.tx5; role.lora = b.lora || null;
       done();
     });
     return;

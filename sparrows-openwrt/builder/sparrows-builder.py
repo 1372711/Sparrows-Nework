@@ -56,6 +56,8 @@ RE_TARGET = re.compile(r"^[a-z0-9_-]+/[a-z0-9_-]+$")
 RE_PROFILE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.,-]{0,80}$")
 RE_TX = re.compile(r"^(-|[0-9]|[12][0-9]|30)$")
 RE_USES = re.compile(r"^uses=[a-z+-]+,[a-z+-]+,[a-z+-]+,[a-z+-]+$")
+# A LoRa board: its use and the power at the board, as lora= in profiles.txt
+RE_LORA = re.compile(r"^(village|flyway),([0-9]|1[0-9]|2[0-2])$")
 RE_COUNTRY = re.compile(r"^[A-Za-z]{2}$")
 RE_DEV = re.compile(r"^/dev/[A-Za-z0-9]+$")
 
@@ -118,10 +120,10 @@ def state():
             ln = {"n": int(f[1]), "role": f[2], "target": f[3], "profile": f[4], "tx2": f[5], "tx5": f[6],
                   "ui": f[7] == "ui", "spec": "" if f[8] == "-" else f[8], "ok": f[9] == "ok"}
             if ln["ok"] and len(f) >= 13:
-                ports, u2, u5, rns, nest = (f[10].split("|") + ["", "", "", "", ""])[:5]
+                ports, u2, u5, rns, nest, lora = (f[10].split("|") + [""] * 6)[:6]
                 ln.update({"ports": ports, "u2": u2.split() if u2 != "off" else [],
                            "u5": u5.split() if u5 != "off" else [], "reticulum": rns == "1",
-                           "nest": nest == "1", "needs": [] if f[11] == "-" else f[11].split(),
+                           "nest": nest == "1", "lora": lora_of(lora), "needs": [] if f[11] == "-" else f[11].split(),
                            "home": f[12] == "1"})
             else:
                 ln["why"] = f[10]
@@ -448,8 +450,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def post_radio_key(self, b):
         which, how = b.get("which"), b.get("how")
-        if which not in ("flyway", "hedge") or how not in ("random", "given"):
-            return self._answer(False, "", "set-key", "flyway or hedge, random or given")
+        if which not in ("flyway", "hedge", "lora") or how not in ("random", "given"):
+            return self._answer(False, "", "set-key", "flyway, hedge or lora, random or given")
         args = ["set-key", which, how] + (["replace"] if b.get("replace") is True else [])
         self._answer(*api(args, str(b.get("value") or "") + "\n" if how == "given" else ""))
 
@@ -510,9 +512,9 @@ class Handler(BaseHTTPRequestHandler):
         first = f[0].split("\t") if f else ["bad", words]
         r = {"ok": ok and first[0] == "ok", "exists": "exists" in f[1:]}
         if r["ok"]:
-            ports, u2, u5, rns, nest = (first[1].split("|") + [""] * 5)[:5]
+            ports, u2, u5, rns, nest, lora = (first[1].split("|") + [""] * 6)[:6]
             r.update({"ports": ports, "u2": [] if u2 == "off" else u2.split(), "u5": [] if u5 == "off" else u5.split(),
-                      "reticulum": rns == "1", "nest": nest == "1"})
+                      "reticulum": rns == "1", "nest": nest == "1", "lora": lora_of(lora)})
         else:
             r["why"] = first[1] if len(first) > 1 else words
         self._send(200, r)
@@ -543,14 +545,16 @@ class Handler(BaseHTTPRequestHandler):
         for row in out.splitlines():
             f = row.split("\t")
             if f[0] == "device" and len(f) >= 4:
-                r.update({"tx2": f[1], "tx5": f[2], "ui": f[3] == "ui"})
+                r.update({"tx2": f[1], "tx5": f[2], "ui": f[3] == "ui",
+                          "canl": [] if len(f) < 5 or f[4] == "-" else f[4].split()})
             elif f[0] == "role" and len(f) >= 9 and f[2] == "ok":
                 ports, u2, u5, rns, nest = (f[5].split("|") + [""] * 5)[:5]
                 r["roles"].append({"role": f[1], "ok": True, "tx2": f[3], "tx5": f[4], "ports": ports,
                                    "u2": [] if u2 == "off" else u2.split(), "u5": [] if u5 == "off" else u5.split(),
                                    "reticulum": rns == "1", "nest": nest == "1",
                                    "needs": [] if f[6] == "-" else f[6].split(), "home": f[7] == "1",
-                                   "n": None if f[8] == "-" else int(f[8])})
+                                   "n": None if f[8] == "-" else int(f[8]),
+                                   "lora": None if len(f) < 10 or f[9] == "-" else f[9]})
             elif f[0] == "role" and len(f) >= 5 and f[2] == "bad":
                 r["roles"].append({"role": f[1], "ok": False, "code": f[3], "why": f[4]})
         self._send(200, r)
@@ -559,9 +563,11 @@ class Handler(BaseHTTPRequestHandler):
     def post_set_power(self, b):
         role, profile = str(b.get("role") or ""), str(b.get("profile") or "")
         tx2, tx5 = str(b.get("tx2") or ""), str(b.get("tx5") or "")
-        if not (RE_ROLE.match(role) and RE_PROFILE.match(profile) and RE_TX.match(tx2) and RE_TX.match(tx5)):
+        lora = str(b.get("lora") or "")          # empty: as it is; "-": no LoRa board; else village,17
+        if not (RE_ROLE.match(role) and RE_PROFILE.match(profile) and RE_TX.match(tx2) and RE_TX.match(tx5)) \
+                or (lora and lora != "-" and not RE_LORA.match(lora)):
             return self._answer(False, "", "form", "not a power")
-        self._answer(*api(["set-power", role, profile, tx2, tx5]))
+        self._answer(*api(["set-power", role, profile, tx2, tx5] + ([lora] if lora else [])))
 
     def post_add(self, b):
         args = line_args(b)
@@ -659,14 +665,24 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def line_args(b):
-    """A device line from the page, checked for its form: role target profile tx2 tx5 ui [uses=...]"""
+    """A device line from the page, checked for its form: role target profile tx2 tx5 ui [uses=...] [lora=...]"""
     role, target, profile = (str(b.get(k) or "") for k in ("role", "target", "profile"))
     tx2, tx5 = str(b.get("tx2") or ""), str(b.get("tx5") or "")
-    spec = str(b.get("spec") or "")
+    spec, lora = str(b.get("spec") or ""), str(b.get("lora") or "")
     if not (RE_ROLE.match(role) and RE_TARGET.match(target) and RE_PROFILE.match(profile)
-            and RE_TX.match(tx2) and RE_TX.match(tx5)) or (spec and not RE_USES.match(spec)):
+            and RE_TX.match(tx2) and RE_TX.match(tx5)) or (spec and not RE_USES.match(spec)) \
+            or (lora and not RE_LORA.match(lora)):
         return None
-    return [role, target, profile, tx2, tx5, "ui" if b.get("ui") is True else "-"] + ([spec] if spec else [])
+    return [role, target, profile, tx2, tx5, "ui" if b.get("ui") is True else "-"] + ([spec] if spec else []) \
+        + (["lora=" + lora] if lora else [])
+
+
+def lora_of(field):
+    """The LoRa use of a line, from the 6th part of build.sh's uses: off, or village,17"""
+    if not field or field == "off" or "," not in field:
+        return None
+    use, tx = field.split(",", 1)
+    return {"use": use, "tx": tx}
 
 
 def home_short(p):

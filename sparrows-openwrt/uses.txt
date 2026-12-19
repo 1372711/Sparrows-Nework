@@ -17,6 +17,15 @@
 #              sends RAs. Never joins: its radios serve
 #   -          none
 #
+# LoRa: a USB board with RNode firmware, on a unit that runs Reticulum, on a device whose device.conf
+# says CANL. Not part of a role: a line of profiles.txt asks for it with lora=<use>[,<dBm at the board>]
+#   village  the channel of the pocket radios (Sideband with a LoRa board, handhelds), joined to the
+#            village by Reticulum: someone on LoRa writes to someone on the Wi-Fi
+#   flyway   a LoRa link to other villages, with a key (secrets/lora.key)
+#   The channel comes from lora.txt and the country. One board per unit for now. Every image that runs
+#   Reticulum has the USB serial drivers: a board plugged into a unit built without lora= stays off the
+#   air, and the unit's log says so (logread -e sparrows-lora)
+#
 # Roles add up on one unit: tree+feeder takes the uses of both. When a radio would both join and do
 # something else, it doesn't join: Reticulum then runs on the village bridge (wire + feeders).
 # Only one radio joins: when both would, the 2.4 GHz one does and the 5 GHz one is off.

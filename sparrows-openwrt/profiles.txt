@@ -17,6 +17,12 @@
 #   The role column is then only a name for the unit (letters, digits, -). Needs the ui column before it.
 #   The menu writes these lines for you (n, then m). Uses are explained in uses.txt.
 #
+# lora = a LoRa board (RNode firmware) in a USB port, on a unit that runs Reticulum (tree, nest):
+#   lora=village or lora=flyway, then maybe ,<dBm at the board> (17 when left out). After ui and uses=.
+#   e.g.  nest+feeder bcm27xx/bcm2711 rpi-4   17   -   ui  lora=village
+#   Power at the board = the legal ERP + 2.15 - antenna gain + cable loss, 22 at most (EU: 27 dBm ERP,
+#   so 17 is fine with an antenna up to 12 dBi). The channel: lora.txt. Explained in uses.txt.
+#
 # profile = the OpenWrt profile name, or a folder in devices/ for a device that needs more than a
 #   line (another OpenWrt profile, firmware to fetch, what its radios can do, its own first-boot
 #   file). See devices/*/device.conf.

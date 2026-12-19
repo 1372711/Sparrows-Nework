@@ -1,0 +1,27 @@
+# Sparrows-Network: the LoRa channels, one line per region and use. Read by build.sh for a line of
+# profiles.txt with lora=, from the country the units stand in (COUNTRY in local.conf).
+#
+# Fixed for every Sparrows network (Sparrows Tao, "Works alone, the same everywhere"): a pocket radio set
+# up in one village works in all of them. A change here is a change for everyone: decide it in the Tao
+# first. No line for your country: the build refuses lora= there. Check your law, then add one.
+#
+# region     the band plan, a name only
+# use        village: the channel of the pocket radios, joined to the village by Reticulum on a nest or
+#            a tree; flyway: a LoRa link between villages (its key: secrets/lora.key)
+# frequency  the middle of the channel, in Hz
+# bandwidth  in Hz. sf: spreading factor (higher = farther and slower). cr: coding rate, 5 = 4/5
+# erp        the law's limit for the sub-band, in dBm ERP: the build tells the largest antenna that keeps
+#            under it with the power asked (lora=<use>,<dBm at the board>)
+# airtime    the share of the time a unit may send, in %: long window / short window (Reticulum's
+#            airtime_limit_long and airtime_limit_short). Under the law's duty cycle
+# countries  the ISO 3166 codes of the countries this line is for, with commas
+#
+# EU, EEA, Switzerland and the UK: the 869.4-869.65 MHz sub-band (ERC/REC 70-03 g3, UK IR2030):
+# 500 mW ERP (27 dBm), 10 % duty cycle. Split in two 125 kHz channels (chosen 2026-12-19 as the
+# default, not yet tested): the village on the lower half, the flyway on the upper one, so a village
+# radio and a flyway never step on each other, even on two units side by side.
+#   village: SF8, about 3 kbit/s: text and voice notes.  flyway: SF9, about 1.7 kbit/s, farther.
+#
+# region use     frequency bandwidth sf cr erp airtime countries
+eu868    village 869462500 125000    8  5  27  9/33    AT,BE,BG,HR,CY,CZ,DK,EE,FI,FR,DE,GR,HU,IE,IT,LV,LT,LU,MT,NL,PL,PT,RO,SK,SI,ES,SE,IS,LI,NO,CH,GB
+eu868    flyway  869587500 125000    9  5  27  9/33    AT,BE,BG,HR,CY,CZ,DK,EE,FI,FR,DE,GR,HU,IE,IT,LV,LT,LU,MT,NL,PL,PT,RO,SK,SI,ES,SE,IS,LI,NO,CH,GB
